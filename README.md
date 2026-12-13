@@ -14,7 +14,7 @@ The application provides an operational view of a small airline demo environment
 - **Airport weather**: Current weather from Open-Meteo and operational weather alerts.
 - **Flight management**: Editable schedules and statuses, automatic departure/arrival transitions based on the schedule, arrival estimates, progress, active-aircraft availability checks, and overlapping schedule validation.
 - **Crew management**: Flight assignment/reassignment with overlap conflict protection and duty-hour review indicators.
-- **Aircraft management**: Utilization and maintenance attention indicators.
+- **Aircraft management**: Update fleet status, complete maintenance directly from the aircraft table, and track service intervals separately from lifetime flight hours.
 - **Route analytics**: Flights, bookings, revenue, load factor, and full-flight revenue forecast by route.
 - **Booking controls**: Cabin-class revenue analytics, load-factor summaries, overbooking protection, and guards against flights without an aircraft or available capacity.
 - **Authentication (optional)**: Supabase email sign-in, account creation, session restoration, and sign-out.
@@ -90,7 +90,7 @@ Cloud persistence is optional and requires the database schema to be installed:
 
 1. Open the Supabase project SQL Editor.
 2. Run the contents of `supabase-schema.sql`.
-3. Keep Row Level Security enabled on every table. Re-run the schema after upgrading; it adds the flight arrival timestamp columns needed by the updated app.
+3. Keep Row Level Security enabled on every table. Re-run the schema after upgrading; it adds the flight timestamp and aircraft service-tracking columns needed by the updated app.
 4. Sign in to Skyline Ops with a configured Supabase user.
 
 Behavior after setup:
@@ -155,6 +155,7 @@ A GitHub Actions workflow is provided at `.github/workflows/deploy.yml`.
 - This project has no bundler; edit source files directly.
 - Schedule checks use route distance and an estimated cruise speed of **850 km/h** to calculate flight windows. This supports local validation and visualization and is **not** a substitute for certified dispatch or aviation scheduling software.
 - Flights transition from Scheduled/Boarding to Departed at scheduled departure, then to Arrived at scheduled arrival. Delayed flights require an explicit status update; manual status updates record the time of the user action.
+- Aircraft service is due every 20,000 flight hours since the last recorded service. Completing maintenance records the current lifetime hours as the new service baseline without resetting the aircraft's total hours.
 - When changing behavior, run `npm test` and verify affected UI flows manually in a browser.
 
 ## Security Notes

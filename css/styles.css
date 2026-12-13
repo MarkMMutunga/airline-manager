@@ -240,7 +240,15 @@ main { position: relative; z-index: 1; width: min(1280px, 100%); padding: 42px c
 .utilization-label small { color: var(--muted); font: 10px "DM Mono", monospace; }
 .utilization-track { display: block; height: 5px; margin-top: 6px; overflow: hidden; border-radius: 999px; background: #e5ece8; }
 .utilization-track b { display: block; height: 100%; border-radius: inherit; background: var(--teal); }
-.maintenance-note { display: block; margin-top: 5px; color: var(--coral); font: 9px "DM Mono", monospace; font-style: normal; }
+.maintenance-note { display: block; margin-top: 5px; color: var(--muted); font: 9px "DM Mono", monospace; font-style: normal; }
+.maintenance-note.attention { color: var(--coral); }
+.maintenance-note.current { color: var(--teal); }
+.aircraft-service-hours { display: block; margin-top: 4px; color: var(--muted); font: 9px "DM Mono", monospace; }
+.aircraft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 230px; }
+.aircraft-actions select { max-width: 105px; padding: 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font-size: 11px; }
+.aircraft-actions button { background: var(--teal); color: #fff; }
+.aircraft-actions button[data-complete-aircraft-service] { background: #e7a12d; color: #17252a; }
+.aircraft-actions button[data-del] { background: #fff0ed; color: #bd4d3b; }
 button#add-flight, button#add-aircraft, button#add-crew, button#add-route, button#add-booking { border-radius: 7px; padding: 10px 14px; background: var(--teal); font: 600 12px "Space Grotesk", sans-serif; box-shadow: 0 5px 12px rgba(8,127,117,.18); transition: background .2s, transform .2s; }
 button#add-flight:hover, button#add-aircraft:hover, button#add-crew:hover, button#add-route:hover, button#add-booking:hover { background: var(--teal-dark); transform: translateY(-1px); }
 table { border: 1px solid var(--line); border-spacing: 0; background: var(--surface); box-shadow: var(--shadow); }

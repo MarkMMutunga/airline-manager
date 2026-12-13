@@ -47,6 +47,43 @@
     return aircraft.filter(item => item.status === 'Active');
   }
 
+  const AIRCRAFT_SERVICE_INTERVAL_HOURS = 20000;
+
+  function getAircraftServiceInfo(aircraft) {
+    const hours = Number(aircraft.hours ?? 0);
+    const lastServiceHours = Number(aircraft.lastServiceHours ?? 0);
+    if (!Number.isFinite(hours) || hours < 0 || !Number.isFinite(lastServiceHours) || lastServiceHours < 0) {
+      throw new RangeError('Aircraft hours and last service hours must be non-negative numbers.');
+    }
+    const hoursSinceService = Math.max(0, hours - lastServiceHours);
+    return {
+      hoursSinceService,
+      hoursUntilService: Math.max(0, AIRCRAFT_SERVICE_INTERVAL_HOURS - hoursSinceService),
+      serviceDue: hoursSinceService >= AIRCRAFT_SERVICE_INTERVAL_HOURS
+    };
+  }
+
+  function setAircraftStatus(aircraft, status) {
+    if (aircraft.status === status) return null;
+    const previousStatus = aircraft.status;
+    aircraft.status = status;
+    if (status === 'Active' && previousStatus !== 'Active') {
+      aircraft.lastServiceHours = Number(aircraft.hours ?? 0);
+    }
+    return { from: previousStatus, to: status };
+  }
+
+  function completeAircraftService(aircraft) {
+    const hours = Number(aircraft.hours ?? 0);
+    if (!Number.isFinite(hours) || hours < 0) {
+      throw new RangeError('Aircraft hours must be a non-negative number.');
+    }
+    const previousStatus = aircraft.status;
+    aircraft.lastServiceHours = hours;
+    if (aircraft.status === 'Maintenance') aircraft.status = 'Active';
+    return { from: previousStatus, to: aircraft.status };
+  }
+
   function getBookableFlights(flights, aircraft) {
     const capacityByAircraft = new Map(aircraft.map(item => [item.id, Number(item.capacity)]));
     return flights.filter(flight => !['Cancelled', 'Arrived'].includes(flight.status) && capacityByAircraft.get(flight.aircraft) > 0);
@@ -116,6 +153,10 @@
     removeRoute,
     planCloudSync,
     getSchedulableAircraft,
+    AIRCRAFT_SERVICE_INTERVAL_HOURS,
+    getAircraftServiceInfo,
+    setAircraftStatus,
+    completeAircraftService,
     getBookableFlights,
     isCancelSubmission,
     flightDurationMs,

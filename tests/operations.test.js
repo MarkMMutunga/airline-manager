@@ -7,6 +7,9 @@ const {
   removeRoute,
   planCloudSync,
   getSchedulableAircraft,
+  getAircraftServiceInfo,
+  setAircraftStatus,
+  completeAircraftService,
   getBookableFlights,
   isCancelSubmission,
   flightDurationMs,
@@ -92,6 +95,35 @@ test('only active aircraft can be assigned to new flights', () => {
   const aircraft = [{ id: 'a1', status: 'Active' }, { id: 'a2', status: 'Maintenance' }];
   assert.deepEqual(getSchedulableAircraft(aircraft), [aircraft[0]]);
   assert.deepEqual(getSchedulableAircraft([]), []);
+});
+
+test('completing aircraft maintenance records service without resetting lifetime hours', () => {
+  const aircraft = { status: 'Maintenance', hours: 21000, lastServiceHours: 0 };
+  assert.deepEqual(getAircraftServiceInfo(aircraft), {
+    hoursSinceService: 21000,
+    hoursUntilService: 0,
+    serviceDue: true
+  });
+  assert.deepEqual(completeAircraftService(aircraft), { from: 'Maintenance', to: 'Active' });
+  assert.equal(aircraft.hours, 21000);
+  assert.equal(aircraft.lastServiceHours, 21000);
+  assert.deepEqual(getAircraftServiceInfo(aircraft), {
+    hoursSinceService: 0,
+    hoursUntilService: 20000,
+    serviceDue: false
+  });
+  assert.deepEqual(getAircraftServiceInfo({ hours: 19999 }), {
+    hoursSinceService: 19999,
+    hoursUntilService: 1,
+    serviceDue: false
+  });
+});
+
+test('returning aircraft to active service resets the service interval', () => {
+  const aircraft = { status: 'Grounded', hours: 9000, lastServiceHours: 0 };
+  assert.deepEqual(setAircraftStatus(aircraft, 'Active'), { from: 'Grounded', to: 'Active' });
+  assert.equal(aircraft.lastServiceHours, 9000);
+  assert.equal(setAircraftStatus(aircraft, 'Active'), null);
 });
 
 test('booking options require a non-cancelled flight with positive aircraft capacity', () => {

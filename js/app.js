@@ -8,6 +8,10 @@ const {
   removeRoute,
   planCloudSync,
   getSchedulableAircraft,
+  AIRCRAFT_SERVICE_INTERVAL_HOURS,
+  getAircraftServiceInfo,
+  setAircraftStatus,
+  completeAircraftService,
   getBookableFlights,
   isCancelSubmission,
   flightDurationMs,
@@ -184,9 +188,11 @@ async function syncCloudData(session) {
       return syncLocalToCloud(session);
     }
     tables.forEach((table, index) => {
-      state[table] = results[index].data.map(({ user_id, actual_departure, actual_arrival, ...item }) => table === 'flights'
-        ? { ...item, actualDeparture: actual_departure, actualArrival: actual_arrival }
-        : item);
+      state[table] = results[index].data.map(({ user_id, actual_departure, actual_arrival, last_service_hours, ...item }) => {
+        if (table === 'flights') return { ...item, actualDeparture: actual_departure, actualArrival: actual_arrival };
+        if (table === 'aircraft') return { ...item, lastServiceHours: last_service_hours ?? 0 };
+        return item;
+      });
     });
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     localStorage.setItem(OWNER_KEY, userId);
@@ -213,11 +219,15 @@ async function syncLocalToCloud(session) {
     const { data: cloudRows, error: selectError } = await supabaseClient.from(table).select('id').eq('user_id', userId);
     if (selectError) throw selectError;
     const { rows: scopedRows, staleIds } = planCloudSync(state[table], cloudRows, userId);
-    const rows = table === 'flights' ? scopedRows.map(({ actualDeparture, actualArrival, ...row }) => ({
-      ...row,
-      actual_departure: actualDeparture || null,
-      actual_arrival: actualArrival || null
-    })) : scopedRows;
+    const rows = table === 'flights'
+      ? scopedRows.map(({ actualDeparture, actualArrival, ...row }) => ({
+        ...row,
+        actual_departure: actualDeparture || null,
+        actual_arrival: actualArrival || null
+      }))
+      : table === 'aircraft'
+        ? scopedRows.map(({ lastServiceHours, ...row }) => ({ ...row, last_service_hours: lastServiceHours ?? 0 }))
+        : scopedRows;
     if (rows.length) {
       const upsert = await supabaseClient.from(table).upsert(rows);
       if (upsert.error) throw upsert.error;
@@ -918,21 +928,54 @@ function aircraftMetrics(aircraft) {
   const scheduledFlights = state.flights.filter(flight => flight.status !== 'Cancelled');
   const assignedFlights = scheduledFlights.filter(flight => flight.aircraft === aircraft.id).length;
   const utilization = scheduledFlights.length ? Math.round((assignedFlights / scheduledFlights.length) * 100) : 0;
-  const serviceDue = aircraft.status !== 'Active' || Number(aircraft.hours) >= 20000;
-  return { assignedFlights, utilization, serviceDue };
+  return { assignedFlights, utilization, ...getAircraftServiceInfo(aircraft) };
 }
 
 function renderAircraft() {
   const body = document.getElementById('aircraft-body');
   body.innerHTML = state.aircraft.map(a => {
     const metrics = aircraftMetrics(a);
+    const serviceNote = a.status === 'Maintenance'
+      ? `Maintenance in progress · ${metrics.hoursSinceService.toLocaleString()} hours since service`
+      : a.status === 'Grounded'
+        ? 'Grounded · not available for flights'
+        : metrics.serviceDue
+          ? `Service due · ${metrics.hoursSinceService.toLocaleString()} hours since service`
+          : `${metrics.hoursUntilService.toLocaleString()} hours until service`;
+    const serviceClass = a.status === 'Active' && !metrics.serviceDue ? 'current' : 'attention';
+    const statusOptions = ['Active', 'Maintenance', 'Grounded']
+      .map(status => `<option ${status === a.status ? 'selected' : ''}>${status}</option>`).join('');
+    const canCompleteService = a.status === 'Maintenance' || (a.status === 'Active' && metrics.serviceDue);
     return `<tr>
     <td>${escapeHtml(a.tail)}</td><td>${escapeHtml(a.model)}</td><td>${escapeHtml(a.capacity)}</td>
-    <td><span class="status ${escapeHtml(a.status)}">${escapeHtml(a.status)}</span></td><td>${Number(a.hours).toLocaleString()}</td>
-    <td><div class="utilization"><div class="utilization-label"><span>${metrics.utilization}%</span><small>${metrics.assignedFlights} flight${metrics.assignedFlights === 1 ? '' : 's'}</small></div><i class="utilization-track"><b style="width: ${metrics.utilization}%"></b></i>${metrics.serviceDue ? '<em class="maintenance-note">Service attention</em>' : ''}</div></td>
-    <td class="actions"><button data-del="${escapeHtml(a.id)}">Delete</button></td>
+    <td><span class="status ${escapeHtml(a.status)}">${escapeHtml(a.status)}</span></td>
+    <td>${Number(a.hours).toLocaleString()}<small class="aircraft-service-hours">${metrics.hoursSinceService.toLocaleString()} / ${AIRCRAFT_SERVICE_INTERVAL_HOURS.toLocaleString()} since service</small></td>
+    <td><div class="utilization"><div class="utilization-label"><span>${metrics.utilization}%</span><small>${metrics.assignedFlights} flight${metrics.assignedFlights === 1 ? '' : 's'}</small></div><i class="utilization-track"><b style="width: ${metrics.utilization}%"></b></i><em class="maintenance-note ${serviceClass}">${escapeHtml(serviceNote)}</em></div></td>
+    <td class="actions"><div class="aircraft-actions"><select data-aircraft-status="${escapeHtml(a.id)}" aria-label="Set status for ${escapeHtml(a.tail)}">${statusOptions}</select><button data-save-aircraft-status="${escapeHtml(a.id)}">Update</button>${canCompleteService ? `<button data-complete-aircraft-service="${escapeHtml(a.id)}">Complete service</button>` : ''}<button data-del="${escapeHtml(a.id)}">Delete</button></div></td>
   </tr>`;
   }).join('');
+  body.querySelectorAll('[data-save-aircraft-status]').forEach(button => button.onclick = () => {
+    const aircraft = state.aircraft.find(item => item.id === button.dataset.saveAircraftStatus);
+    const selectedStatus = button.closest('tr').querySelector('[data-aircraft-status]').value;
+    if (!aircraft) return;
+    const transition = setAircraftStatus(aircraft, selectedStatus);
+    if (!transition) return;
+    logActivity(transition.to === 'Active'
+      ? `Aircraft ${aircraft.tail} returned to service at ${Number(aircraft.hours).toLocaleString()} flight hours`
+      : `Aircraft ${aircraft.tail} status changed from ${transition.from} to ${transition.to}`);
+    saveData();
+    renderAircraft();
+  });
+  body.querySelectorAll('[data-complete-aircraft-service]').forEach(button => button.onclick = () => {
+    const aircraft = state.aircraft.find(item => item.id === button.dataset.completeAircraftService);
+    if (!aircraft) return;
+    const transition = completeAircraftService(aircraft);
+    logActivity(transition.from === 'Maintenance'
+      ? `Aircraft ${aircraft.tail} maintenance completed; returned to service at ${Number(aircraft.hours).toLocaleString()} flight hours`
+      : `Aircraft ${aircraft.tail} service recorded at ${Number(aircraft.hours).toLocaleString()} flight hours`);
+    saveData();
+    renderAircraft();
+  });
   body.querySelectorAll('[data-del]').forEach(button => button.onclick = () => {
     const aircraft = removeAircraft(state, button.dataset.del);
     if (!aircraft) return;

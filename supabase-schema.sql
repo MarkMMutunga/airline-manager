@@ -25,8 +25,11 @@ create table if not exists public.aircraft (
   model text not null,
   capacity integer not null default 0,
   status text not null,
-  hours numeric not null default 0
+  hours numeric not null default 0,
+  last_service_hours numeric not null default 0
 );
+
+alter table public.aircraft add column if not exists last_service_hours numeric not null default 0;
 
 create table if not exists public.crew (
   id text primary key,
