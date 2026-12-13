@@ -42,6 +42,7 @@ The application provides an operational view of a small airline demo environment
 │   └── styles.css             Layout, responsive styling, light/dark themes
 ├── js/
 │   ├── app.js                 State, rendering, interactions, APIs, auth, exports, sync
+│   ├── operations.js          Shared safe-rendering and operational state helpers
 │   └── supabase-config.js     Supabase project URL and browser-safe publishable key
 ├── tests/
 │   └── operations.test.js     Scheduling and load-factor rule tests
@@ -96,7 +97,9 @@ Behavior after setup:
 
 - If a signed-in user has no cloud records, the app can migrate current local data to Supabase.
 - If cloud records exist, they are loaded into the dashboard.
-- Subsequent local changes are synchronized for that signed-in user.
+- Subsequent local changes, including deletions, are synchronized for that signed-in user. Activity history is replaced as a bounded list to avoid duplicate rows.
+- Browser-cached cloud data is associated with its account and is not migrated to a different signed-in account.
+- A cloud sync failure is reported in the header; local data remains available.
 - The app falls back to local storage when the schema or network is unavailable.
 
 ## Authentication

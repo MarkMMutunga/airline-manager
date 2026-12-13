@@ -1,10 +1,13 @@
 const STORAGE_KEY = 'airline-ops-data-v2';
 const THEME_KEY = 'airline-ops-theme';
-const { escapeHtml } = window.SkylineOperations;
+const OWNER_KEY = 'airline-ops-owner';
+const { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync } = window.SkylineOperations;
 const supabaseClient = window.supabase && window.SKYLINE_SUPABASE_CONFIG
   ? window.supabase.createClient(window.SKYLINE_SUPABASE_CONFIG.url, window.SKYLINE_SUPABASE_CONFIG.publishableKey)
   : null;
 let authSignUpMode = false;
+let cloudSyncQueue = Promise.resolve();
+let cloudSyncStatusTimer = 0;
 
 const defaultData = {
   flights: [],
@@ -22,8 +25,41 @@ function loadData() {
 function saveData() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   if (supabaseClient) {
-    supabaseClient.auth.getSession().then(({ data }) => syncLocalToCloud(data.session));
+    queueCloudSync(async () => {
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (error) throw error;
+      if (!data.session) return false;
+      const owner = localStorage.getItem(OWNER_KEY);
+      if (owner && owner !== data.session.user.id) return false;
+      return syncLocalToCloud(data.session);
+    });
   }
+}
+
+function reportCloudSyncError(error) {
+  console.error('Cloud synchronization failed:', error);
+  const status = document.getElementById('cloud-sync-status');
+  if (status) {
+    clearTimeout(cloudSyncStatusTimer);
+    status.textContent = 'Cloud sync failed';
+    status.hidden = false;
+    status.title = error?.message || 'Check your connection and Supabase setup.';
+  }
+}
+
+function queueCloudSync(operation) {
+  cloudSyncQueue = cloudSyncQueue.catch(() => {}).then(operation).then(didSync => {
+    if (!didSync) return;
+    const status = document.getElementById('cloud-sync-status');
+    if (status) {
+      clearTimeout(cloudSyncStatusTimer);
+      status.textContent = 'Cloud data synced';
+      status.hidden = false;
+      status.title = '';
+      cloudSyncStatusTimer = setTimeout(() => { status.hidden = true; }, 2500);
+    }
+  }).catch(reportCloudSyncError);
+  return cloudSyncQueue;
 }
 
 function applyTheme(theme) {
@@ -111,32 +147,63 @@ function configureAuthUi() {
 
 async function syncCloudData(session) {
   if (!supabaseClient || !session?.user) return;
-  const userId = session.user.id;
-  const tables = ['flights', 'aircraft', 'crew', 'routes', 'bookings', 'activity'];
-  const results = await Promise.all(tables.map(table => supabaseClient.from(table).select('*').eq('user_id', userId)));
-  if (results.some(result => result.error)) return;
-  const hasCloudData = results.some(result => result.data.length > 0);
-  if (!hasCloudData) {
-    await Promise.all(tables.map(table => {
-      const rows = state[table].map(item => ({ ...item, user_id: userId }));
-      return rows.length ? supabaseClient.from(table).upsert(rows) : Promise.resolve();
-    }));
-    return;
-  }
-  tables.forEach((table, index) => {
-    state[table] = results[index].data.map(({ user_id, ...item }) => item);
+  return queueCloudSync(async () => {
+    const userId = session.user.id;
+    const previousOwner = localStorage.getItem(OWNER_KEY);
+    if (previousOwner && previousOwner !== userId) {
+      state = Object.keys(defaultData).reduce((data, table) => ({ ...data, [table]: [] }), {});
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    const tables = ['flights', 'aircraft', 'crew', 'routes', 'bookings', 'activity'];
+    const results = await Promise.all(tables.map(table => supabaseClient.from(table).select('*').eq('user_id', userId)));
+    const failedResult = results.find(result => result.error);
+    if (failedResult) throw failedResult.error;
+
+    const hasCloudData = results.some(result => result.data.length > 0);
+    if (!hasCloudData) {
+      localStorage.setItem(OWNER_KEY, userId);
+      return syncLocalToCloud(session);
+    }
+    tables.forEach((table, index) => {
+      state[table] = results[index].data.map(({ user_id, ...item }) => item);
+    });
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(OWNER_KEY, userId);
+    return true;
   });
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
 async function syncLocalToCloud(session) {
   if (!supabaseClient || !session?.user) return;
   const userId = session.user.id;
   const tables = ['flights', 'aircraft', 'crew', 'routes', 'bookings', 'activity'];
-  await Promise.all(tables.map(table => {
-    const rows = state[table].map(item => ({ ...item, user_id: userId }));
-    return rows.length ? supabaseClient.from(table).upsert(rows) : Promise.resolve();
-  }));
+  for (const table of tables) {
+    if (table === 'activity') {
+      const deletion = await supabaseClient.from(table).delete().eq('user_id', userId);
+      if (deletion.error) throw deletion.error;
+      const rows = state[table].map(item => ({ ...item, user_id: userId }));
+      if (rows.length) {
+        const insertion = await supabaseClient.from(table).insert(rows);
+        if (insertion.error) throw insertion.error;
+      }
+      continue;
+    }
+
+    const { data: cloudRows, error: selectError } = await supabaseClient.from(table).select('id').eq('user_id', userId);
+    if (selectError) throw selectError;
+    const { rows, staleIds } = planCloudSync(state[table], cloudRows, userId);
+    if (rows.length) {
+      const upsert = await supabaseClient.from(table).upsert(rows);
+      if (upsert.error) throw upsert.error;
+    }
+    if (staleIds.length) {
+      const deletion = await supabaseClient.from(table).delete().eq('user_id', userId).in('id', staleIds);
+      if (deletion.error) throw deletion.error;
+    }
+  }
+  localStorage.setItem(OWNER_KEY, userId);
+  return true;
 }
 
 function seedData() {
@@ -175,7 +242,7 @@ seedData();
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
 function money(n) { return '$' + Number(n).toLocaleString(); }
-function logActivity(text) { state.activity.unshift({ text, time: new Date().toLocaleTimeString() }); state.activity = state.activity.slice(0, 20); saveData(); }
+function logActivity(text) { state.activity.unshift({ text, time: new Date().toLocaleTimeString() }); state.activity = state.activity.slice(0, 20); }
 
 let trafficUpdateTimer = 0;
 let airspaceUpdateTimer = 0;
@@ -394,7 +461,7 @@ function renderTrafficMap() {
     [[route.origin, origin], [route.dest, destination]].forEach(([city, coordinates]) => {
       if (airports.has(city)) return;
       airports.set(city, true);
-      L.circleMarker(coordinates, { radius: 6, color: '#e2e8f0', weight: 2, fillColor: '#0ea5e9', fillOpacity: 1 }).addTo(map).bindTooltip(city);
+      L.circleMarker(coordinates, { radius: 6, color: '#e2e8f0', weight: 2, fillColor: '#0ea5e9', fillOpacity: 1 }).addTo(map).bindTooltip(escapeHtml(city));
     });
     const progress = flightProgress(flight, route);
     const planePosition = [origin[0] + (destination[0] - origin[0]) * progress, origin[1] + (destination[1] - origin[1]) * progress];
@@ -546,7 +613,13 @@ function renderFlights() {
     </tr>`;
     }).join('') || '<tr><td class="empty-table" colspan="6">No flights match these filters.</td></tr>';
     body.querySelectorAll('[data-flight-detail]').forEach(button => button.onclick = () => showFlightDetails(button.dataset.flightDetail));
-    body.querySelectorAll('[data-del-flight]').forEach(b => b.onclick = () => { state.flights = state.flights.filter(x => x.id !== b.dataset.delFlight); saveData(); renderRows(); });
+    body.querySelectorAll('[data-del-flight]').forEach(button => button.onclick = () => {
+      const flight = removeFlight(state, button.dataset.delFlight);
+      if (!flight) return;
+      logActivity(`Flight ${flight.number} deleted; its bookings were removed and crew unassigned`);
+      saveData();
+      renderRows();
+    });
   };
   search.oninput = renderRows;
   statusFilter.onchange = renderRows;
@@ -612,7 +685,13 @@ function renderAircraft() {
     <td class="actions"><button data-del="${escapeHtml(a.id)}">Delete</button></td>
   </tr>`;
   }).join('');
-  body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.aircraft = state.aircraft.filter(x => x.id !== b.dataset.del); saveData(); renderAircraft(); });
+  body.querySelectorAll('[data-del]').forEach(button => button.onclick = () => {
+    const aircraft = removeAircraft(state, button.dataset.del);
+    if (!aircraft) return;
+    logActivity(`Aircraft ${aircraft.tail} deleted; assigned flights are now unassigned`);
+    saveData();
+    renderAircraft();
+  });
   document.getElementById('add-aircraft').onclick = () => document.getElementById('aircraft-dialog').showModal();
   const form = document.getElementById('aircraft-form');
   form.onsubmit = (e) => {
@@ -735,7 +814,13 @@ function renderRoutes() {
     <td class="actions"><button data-del="${escapeHtml(r.id)}">Delete</button></td>
   </tr>`;
   }).join('');
-  body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.routes = state.routes.filter(x => x.id !== b.dataset.del); saveData(); renderRoutes(); });
+  body.querySelectorAll('[data-del]').forEach(button => button.onclick = () => {
+    const route = removeRoute(state, button.dataset.del);
+    if (!route) return;
+    logActivity(`Route ${route.code} deleted; related flights are now unassigned`);
+    saveData();
+    renderRoutes();
+  });
   document.getElementById('add-route').onclick = () => document.getElementById('route-dialog').showModal();
   const form = document.getElementById('route-form');
   form.onsubmit = (e) => {

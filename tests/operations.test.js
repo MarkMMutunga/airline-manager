@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { escapeHtml } = require('../js/operations');
+const { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync } = require('../js/operations');
 
 function flightWindow(flight, routes) {
   const route = routes.find(item => item.id === flight.route);
@@ -38,4 +38,39 @@ test('caps route load factor at 100 percent', () => {
 test('escapes every HTML-sensitive character in stored user content', () => {
   assert.equal(escapeHtml(`<img src=x onerror="alert('x')">&`), '&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt;&amp;');
   assert.equal(escapeHtml(null), '');
+});
+
+test('removing a flight also removes bookings and clears crew assignments', () => {
+  const state = {
+    flights: [{ id: 'f1' }, { id: 'f2' }],
+    bookings: [{ id: 'b1', flight: 'f1' }, { id: 'b2', flight: 'f2' }],
+    crew: [{ id: 'c1', flight: 'f1' }, { id: 'c2', flight: 'f2' }]
+  };
+  assert.equal(removeFlight(state, 'f1').id, 'f1');
+  assert.deepEqual(state.flights.map(item => item.id), ['f2']);
+  assert.deepEqual(state.bookings.map(item => item.id), ['b2']);
+  assert.equal(state.crew[0].flight, null);
+  assert.equal(state.crew[1].flight, 'f2');
+});
+
+test('removing aircraft and routes preserves flights but clears deleted references', () => {
+  const state = {
+    aircraft: [{ id: 'a1' }],
+    routes: [{ id: 'r1' }],
+    flights: [{ id: 'f1', aircraft: 'a1', route: 'r1' }]
+  };
+  removeAircraft(state, 'a1');
+  removeRoute(state, 'r1');
+  assert.equal(state.flights.length, 1);
+  assert.equal(state.flights[0].aircraft, null);
+  assert.equal(state.flights[0].route, null);
+});
+
+test('cloud sync plans deletions as well as upserts', () => {
+  const plan = planCloudSync([{ id: 'keep', text: 'updated' }, { id: 'new', text: 'new' }], [{ id: 'keep' }, { id: 'deleted' }], 'user-1');
+  assert.deepEqual(plan.rows, [
+    { id: 'keep', text: 'updated', user_id: 'user-1' },
+    { id: 'new', text: 'new', user_id: 'user-1' }
+  ]);
+  assert.deepEqual(plan.staleIds, ['deleted']);
 });
