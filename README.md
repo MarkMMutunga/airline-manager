@@ -16,7 +16,7 @@ The application provides an operational view of a small airline demo environment
 - **Crew management**: Editable crew profiles, flight assignment/reassignment with overlap conflict protection, and duty-hour review indicators.
 - **Aircraft management**: Configure commercial or private aircraft, allocate seats by cabin, set per-seat fares, and track private whole-aircraft charter prices. Update fleet status, complete maintenance directly from the aircraft table, and track service intervals separately from lifetime flight hours.
 - **Route analytics**: Editable routes that preserve linked flights, plus status-aware flight counts, bookings, revenue, load factor, and fare-configuration-based revenue forecasts.
-- **Booking controls**: Editable bookings with calculated, read-only fares; an interactive cabin seat map with per-flight seat availability; per-flight and per-cabin inventory limits; private seat sales or exclusive whole-aircraft charters; and cabin revenue/load summaries.
+- **Booking controls**: Editable group bookings with multiple seats and calculated, read-only total fares; an interactive cabin seat map with per-flight seat availability; per-flight and per-cabin inventory limits; private seat sales or exclusive whole-aircraft charters; and cabin revenue/load summaries.
 - **Authentication (optional)**: Supabase email sign-in, account creation, session restoration, and sign-out.
 - **Cloud sync (optional)**: User-scoped Supabase persistence after schema installation, with localStorage fallback.
 - **Exports**: Complete JSON backup, Flights CSV, and Bookings CSV.
@@ -24,13 +24,13 @@ The application provides an operational view of a small airline demo environment
 
 ### Aircraft fares and private charter
 
-Commercial aircraft store seat counts and fixed per-seat fares for Economy, Business, and First. Total aircraft capacity is calculated from those cabin allocations, and new bookings use the selected aircraft's configured fare. A booking retains its saved price when edited without changing its flight, booking type, or cabin; changing one of those pricing inputs recalculates the fare.
+Commercial aircraft store seat counts and fixed per-seat fares for Economy, Business, and First. Total aircraft capacity is calculated from those cabin allocations, and new bookings use the selected aircraft's configured fare. Group bookings can reserve multiple seats under one passenger or group name; the total is the per-seat fare multiplied by the number of selected seats. When editing without changing the flight, booking type, or cabin, the saved per-seat fare is retained and the total adjusts to the selected seat count.
 
 Private aircraft use a single Private cabin with a per-seat fare and can also be booked as an exclusive whole-aircraft charter at the configured charter price. A charter cannot share a flight with seat bookings, and seat sales are unavailable once a charter is booked. This is a practical demo model: commercial fares are commonly route-, date-, and demand-sensitive ([IATA retailing](https://www.iata.org/en/programs/airline-distribution/retailing/)), while actual private charter pricing is typically itinerary- and operation-specific ([Air Charter Service](https://www.aircharterservice.com/about-us/news-features/blog/how-much-does-it-cost-to-charter-a-private-jet)).
 
 Existing aircraft without cabin data are migrated locally using a default 75/20/5 commercial seat split and demo fares; a private aircraft gets one Private cabin and default seat/charter prices. Existing booking prices remain stored as historical snapshots.
 
-Seat bookings use interactive 2D and stylized 3D cabin views sized to the selected aircraft's configured cabin inventory. In 3D view, drag to orbit and scroll to zoom; occupied seats remain unavailable and selecting a seat fills the booking form. The 3D cabin is procedural rather than aircraft-specific because the demo does not store detailed seat coordinates or model assets.
+Seat bookings use interactive 2D and stylized 3D cabin views sized to the selected aircraft's configured cabin inventory. In 3D view, drag to orbit and scroll to zoom; occupied seats remain unavailable and selecting seats fills the booking form. Seat IDs for a group booking are stored as a comma-separated list in the existing booking `seat` field, so no database migration is needed. The 3D cabin is procedural rather than aircraft-specific because the demo does not store detailed seat coordinates or model assets.
 
 ## Technology Stack
 
@@ -143,7 +143,7 @@ Use the download/export control in the header to generate:
 
 ## Testing
 
-The repository includes dependency-free Node.js tests for scheduling, aircraft configuration and fares, private charter exclusivity, route analytics, crew assignment rules, aircraft service intervals, booking capacity, and seat assignments.
+The repository includes dependency-free Node.js tests for scheduling, aircraft configuration and fares, private charter exclusivity, route analytics, crew assignment rules, aircraft service intervals, booking capacity, multi-seat group bookings, and seat assignments.
 
 Run tests:
 

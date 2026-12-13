@@ -16,6 +16,8 @@ const {
   completeAircraftService,
   getBookableFlights,
   getConfiguredBookingPrice,
+  getSeatIds,
+  getBookingSeatCount,
   getSeatDisplayLabel,
   getSeatMapSeats,
   getCrewAssignmentError,
@@ -131,6 +133,9 @@ test('aircraft seat configuration cannot invalidate existing bookings', () => {
   const charter = [{ id: 'charter', flight: 'f1', bookingType: 'Charter' }];
   assert.equal(getAircraftBookingConflict('a1', 'Private', { Private: { seats: 2 } }, flights, charter), null);
   assert.equal(getAircraftBookingConflict('a1', 'Commercial', { Economy: { seats: 2 } }, flights, charter).id, 'f1');
+  const groupBooking = [{ id: 'group', flight: 'f1', cls: 'Economy', seat: 'E-1A,E-1B' }];
+  assert.equal(getAircraftBookingConflict('a1', 'Commercial', { Economy: { seats: 1 } }, flights, groupBooking).id, 'f1');
+  assert.equal(getAircraftBookingConflict('a1', 'Commercial', { Economy: { seats: 2 } }, flights, groupBooking), null);
 });
 
 test('configured fares are authoritative and charters remove flights from seat sales', () => {
@@ -164,6 +169,16 @@ test('seat map matches configured cabin capacity and recognizes legacy seat labe
   assert.equal(changingSeatMap.find(seat => seat.id === 'E-1B').selected, true);
   const privateMap = getSeatMapSeats(3, 'Private', 'Private');
   assert.deepEqual(privateMap.map(seat => seat.label), ['1A', '1C', '2A']);
+  const groupMap = getSeatMapSeats(3, 'Economy', 'Commercial', [
+    { id: 'group', cls: 'Economy', seat: 'E-1A,E-1B' }
+  ], 'group', 'E-1A,E-1B');
+  assert.deepEqual(groupMap.filter(seat => seat.selected).map(seat => seat.id), ['E-1A', 'E-1B']);
+  assert.deepEqual(groupMap.filter(seat => seat.occupied), []);
+  assert.deepEqual(getSeatIds(' e-1a, E-1B, e-1a '), ['E-1A', 'E-1B']);
+  assert.equal(getBookingSeatCount({ seat: 'E-1A,E-1B' }), 2);
+  assert.equal(getBookingSeatCount({ seat: '12A' }), 1);
+  assert.equal(getBookingSeatCount({ bookingType: 'Charter', seat: 'Whole aircraft' }), 0);
+  assert.equal(getSeatDisplayLabel('E-1A,E-1B'), '1A, 1B');
   assert.equal(getSeatDisplayLabel('B-1A'), '1A');
   assert.equal(getSeatDisplayLabel('12A'), '12A');
 });
@@ -192,6 +207,15 @@ test('route analytics exclude cancelled flights and inactive unflown capacity', 
     loadFactor: 2,
     forecast: 0
   });
+  const groupedBookings = getRouteAnalytics(
+    'r1',
+    [{ id: 'group-flight', route: 'r1', aircraft: 'group-aircraft', status: 'Arrived' }],
+    [{ id: 'group-aircraft', status: 'Active', capacity: 10 }],
+    [{ id: 'group-booking', flight: 'group-flight', seat: 'E-1A,E-1B', price: 900 }]
+  );
+  assert.equal(groupedBookings.bookings, 1);
+  assert.equal(groupedBookings.loadFactor, 20);
+  assert.equal(groupedBookings.revenue, 900);
 });
 
 test('route forecasts use configured fares for active unflown aircraft', () => {
@@ -269,6 +293,9 @@ test('seat assignments are unique per flight and may be edited in place', () => 
   assert.equal(findSeatConflict(bookings, 'f1', ' 12a ').id, 'b1');
   assert.equal(findSeatConflict(bookings, 'f1', '12A', 'b1'), null);
   assert.equal(findSeatConflict(bookings, 'f2', '12A', 'b1').id, 'b2');
+  const groupBookings = [{ id: 'group', flight: 'f1', seat: 'E-1A,E-1B' }];
+  assert.equal(findSeatConflict(groupBookings, 'f1', 'E-1B').id, 'group');
+  assert.equal(findSeatConflict(groupBookings, 'f1', 'E-1C,E-1D'), null);
 });
 
 test('dialog cancel submissions are distinguishable from saves', () => {

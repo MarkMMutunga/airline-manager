@@ -16,6 +16,8 @@ const {
   validateAircraftConfiguration,
   getAircraftBookingConflict,
   getConfiguredBookingPrice,
+  getSeatIds,
+  getBookingSeatCount,
   getSeatDisplayLabel,
   getSeatMapSeats,
   getCrewAssignmentError,
@@ -730,13 +732,13 @@ function downloadExport(format) {
     type = 'text/csv';
   } else {
     filename = 'skyline-ops-bookings.csv';
-    content = [['Passenger', 'Flight', 'Booking type', 'Seat', 'Class', 'Price'], ...state.bookings.map(booking => {
+    content = [['Passenger / group', 'Flight', 'Booking type', 'Seats', 'Class', 'Total price'], ...state.bookings.map(booking => {
       const flight = state.flights.find(item => item.id === booking.flight);
       return [
         booking.passenger,
         flight ? flight.number : '',
         booking.bookingType || 'Seat',
-        booking.bookingType === 'Charter' ? 'Whole aircraft' : booking.seat,
+        booking.bookingType === 'Charter' ? 'Whole aircraft' : getSeatDisplayLabel(booking.seat),
         booking.cls,
         booking.price
       ];
@@ -1340,6 +1342,7 @@ function renderBookings() {
   const bookingSeatField = document.getElementById('booking-seat-field');
   const bookingSeatInput = document.getElementById('booking-seat');
   const bookingSeatDisplay = document.getElementById('booking-seat-display');
+  const bookingSeatCount = document.getElementById('booking-seat-count');
   const bookingClassField = document.getElementById('booking-class-field');
   const bookingClassSelect = document.getElementById('booking-class');
   const bookingPriceInput = document.getElementById('booking-price');
@@ -1459,7 +1462,9 @@ function renderBookings() {
   }).join('');
   capacitySummary.innerHTML = bookableFlights.map(flight => {
     const aircraft = state.aircraft.find(item => item.id === flight.aircraft);
-    const booked = state.bookings.filter(booking => booking.flight === flight.id && booking.bookingType !== 'Charter').length;
+    const booked = state.bookings
+      .filter(booking => booking.flight === flight.id && booking.bookingType !== 'Charter')
+      .reduce((sum, booking) => sum + getBookingSeatCount(booking), 0);
     const capacity = aircraft?.capacity || 0;
     const loadFactor = capacity ? Math.min(100, Math.round((booked / capacity) * 100)) : 0;
     return `<div class="booking-capacity-card"><div><strong>${escapeHtml(flight.number)}</strong><span>${booked} / ${capacity || '—'} seats</span></div><i><b style="width: ${loadFactor}%"></b></i><small>${loadFactor}% load</small></div>`;
@@ -1477,9 +1482,12 @@ function renderBookings() {
     const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
     const otherBookings = state.bookings.filter(booking => booking.flight === flight?.id && booking.id !== editingBookingId);
     const seatBookings = otherBookings.filter(booking => booking.bookingType !== 'Charter');
-    const bookedInClass = seatBookings.filter(booking => booking.cls === bookingClassSelect.value).length;
+    const bookedInClass = seatBookings
+      .filter(booking => booking.cls === bookingClassSelect.value)
+      .reduce((sum, booking) => sum + getBookingSeatCount(booking), 0);
     const classCapacity = Number(aircraft?.seatConfiguration?.[bookingClassSelect.value]?.seats || 0);
-    const remaining = aircraft ? Math.max(0, aircraft.capacity - seatBookings.length) : 0;
+    const bookedOverall = seatBookings.reduce((sum, booking) => sum + getBookingSeatCount(booking), 0);
+    const remaining = aircraft ? Math.max(0, aircraft.capacity - bookedOverall) : 0;
     const isCharter = bookingTypeSelect.value === 'Charter';
     capacityNote.textContent = !aircraft
       ? 'Aircraft capacity unavailable'
@@ -1521,6 +1529,7 @@ function renderBookings() {
     bookingSeatInput.disabled = isCharter;
     bookingSeatDisplay.disabled = isCharter;
     bookingSeatDisplay.required = !isCharter;
+    bookingSeatCount.hidden = isCharter;
     const bookingType = isCharter ? 'Charter' : 'Seat';
     const context = `${flight?.id || ''}|${bookingClassSelect.value}|${bookingType}`;
     if (seatMapContext && seatMapContext !== context) {
@@ -1534,23 +1543,42 @@ function renderBookings() {
     } else {
       bookingSeatDisplay.value = getSeatDisplayLabel(bookingSeatInput.value);
     }
+    const selectedSeatCount = getSeatIds(bookingSeatInput.value).length;
+    bookingSeatCount.textContent = selectedSeatCount
+      ? `${selectedSeatCount} seat${selectedSeatCount === 1 ? '' : 's'} selected · Click a selected seat to remove it.`
+      : 'Choose one or more seats from the cabin map.';
     const existing = state.bookings.find(item => item.id === editingBookingId);
     const keepsHistoricalPrice = existing &&
       existing.flight === flight?.id &&
       (existing.bookingType || 'Seat') === bookingType &&
       existing.cls === bookingClassSelect.value &&
       Number.isFinite(Number(existing.price));
+    const configuredPrice = getConfiguredBookingPrice(aircraft, bookingType, bookingClassSelect.value);
     const price = keepsHistoricalPrice
-      ? Number(existing.price)
-      : getConfiguredBookingPrice(aircraft, bookingType, bookingClassSelect.value);
+      ? isCharter
+        ? Number(existing.price)
+        : selectedSeatCount
+          ? selectedSeatCount === getBookingSeatCount(existing)
+            ? Number(existing.price)
+            : Number(existing.price) / getBookingSeatCount(existing) * selectedSeatCount
+          : null
+      : isCharter
+        ? configuredPrice
+        : configuredPrice != null && selectedSeatCount
+          ? configuredPrice * selectedSeatCount
+          : null;
     bookingPriceInput.value = price == null ? '' : price.toFixed(2);
     bookingPriceNote.textContent = keepsHistoricalPrice
-      ? 'Stored booking price; it is retained unless the flight, booking type, or class changes.'
+      ? isCharter
+        ? 'Stored charter price; it is retained unless the flight or booking type changes.'
+        : 'Stored per-seat fare is retained; total adjusts with the selected seat count.'
       : isCharter
         ? "Calculated from the aircraft's whole-aircraft charter price."
         : price == null
-          ? 'No fare is configured for this cabin.'
-          : `Calculated from the aircraft's ${bookingClassSelect.value} fare per seat.`;
+          ? configuredPrice == null
+            ? 'No fare is configured for this cabin.'
+            : 'Select one or more seats to calculate the total fare.'
+          : `${money(configuredPrice)} per seat × ${selectedSeatCount} seat${selectedSeatCount === 1 ? '' : 's'}.`;
     const cabinSeats = Number(aircraft?.seatConfiguration?.[bookingClassSelect.value]?.seats || 0);
     const canShowSeatMap = !isCharter && Boolean(flight && aircraft && cabinSeats > 0);
     seatMapPanel.hidden = !canShowSeatMap;
@@ -1581,12 +1609,13 @@ function renderBookings() {
     const seatButton = event.target.closest('button[data-seat-id]') ||
       (seatMap3dEnabled ? getSeatButtonAtPoint(event.clientX, event.clientY) : null);
     if (!seatButton || seatButton.disabled) return;
-    bookingSeatInput.value = seatButton.dataset.seatId;
-    bookingSeatDisplay.value = getSeatDisplayLabel(seatButton.dataset.seatId);
-    const flight = state.flights.find(item => item.id === flightSel.value);
-    const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
-    const seatCount = Number(aircraft?.seatConfiguration?.[bookingClassSelect.value]?.seats || 0);
-    if (flight && aircraft && seatCount) renderSeatMap(flight, aircraft, bookingClassSelect.value, seatCount);
+    const selectedSeats = getSeatIds(bookingSeatInput.value);
+    const selectedIndex = selectedSeats.indexOf(seatButton.dataset.seatId.toUpperCase());
+    if (selectedIndex >= 0) selectedSeats.splice(selectedIndex, 1);
+    else selectedSeats.push(seatButton.dataset.seatId.toUpperCase());
+    bookingSeatInput.value = selectedSeats.join(',');
+    updateBookingFields();
+    updateCapacityNote();
   };
   const openBookingEditor = bookingId => {
     const booking = bookingId ? state.bookings.find(item => item.id === bookingId) : null;
@@ -1602,7 +1631,7 @@ function renderBookings() {
       form.elements.passenger.value = booking.passenger;
       flightSel.value = booking.flight;
       bookingTypeSelect.value = booking.bookingType || 'Seat';
-      bookingSeatInput.value = booking.bookingType === 'Charter' ? '' : String(booking.seat || '').trim().toUpperCase();
+      bookingSeatInput.value = booking.bookingType === 'Charter' ? '' : getSeatIds(booking.seat).join(',');
       bookingSeatDisplay.value = booking.bookingType === 'Charter' ? '' : getSeatDisplayLabel(bookingSeatInput.value);
       bookingClassSelect.value = booking.cls;
     }
@@ -1636,6 +1665,8 @@ function renderBookings() {
     const bookingType = v.bookingType || 'Seat';
     const isCharter = bookingType === 'Charter';
     const cabinClass = isCharter ? PRIVATE_CABIN_CLASS : v.cls;
+    const requestedSeats = isCharter ? [] : getSeatIds(v.seat);
+    const seat = isCharter ? 'Whole aircraft' : requestedSeats.join(',');
     const canKeepFlight = existing?.flight === v.flight;
     const isBookable = getBookableFlights(state.flights, state.aircraft, state.bookings).some(item => item.id === v.flight);
     const otherBookings = state.bookings.filter(booking => booking.flight === v.flight && booking.id !== editingBookingId);
@@ -1666,19 +1697,32 @@ function renderBookings() {
       return;
     }
     const classCapacity = Number(aircraft.seatConfiguration?.[cabinClass]?.seats || 0);
-    const bookedInClass = seatBookings.filter(booking => booking.cls === cabinClass).length;
-    if (!isCharter && (seatBookings.length >= capacity || classCapacity <= bookedInClass)) {
+    const bookedSeatCount = seatBookings.reduce((sum, booking) => sum + getBookingSeatCount(booking), 0);
+    const bookedInClass = seatBookings
+      .filter(booking => booking.cls === cabinClass)
+      .reduce((sum, booking) => sum + getBookingSeatCount(booking), 0);
+    if (!isCharter && !requestedSeats.length) {
       e.preventDefault();
-      capacityNote.textContent = classCapacity <= bookedInClass
+      capacityNote.textContent = 'Select one or more available seats from the cabin map.';
+      capacityNote.classList.add('capacity-full');
+      return;
+    }
+    if (!isCharter && (
+      bookedSeatCount + requestedSeats.length > capacity ||
+      bookedInClass + requestedSeats.length > classCapacity
+    )) {
+      e.preventDefault();
+      capacityNote.textContent = bookedInClass + requestedSeats.length > classCapacity
         ? `No ${cabinClass} seats remain on this aircraft.`
         : 'This flight is full. Choose another flight.';
       capacityNote.classList.add('capacity-full');
       return;
     }
-    const seat = isCharter ? 'Whole aircraft' : String(v.seat || '').trim().toUpperCase();
-    if (!isCharter && findSeatConflict(state.bookings, v.flight, seat, editingBookingId)) {
+    const seatConflict = !isCharter && findSeatConflict(state.bookings, v.flight, seat, editingBookingId);
+    if (seatConflict) {
+      const conflictingSeat = getSeatIds(seatConflict.seat).find(seatId => requestedSeats.includes(seatId));
       e.preventDefault();
-      capacityNote.textContent = `Seat ${seat} is already assigned on this flight.`;
+      capacityNote.textContent = `Seat ${getSeatDisplayLabel(conflictingSeat)} is already assigned on this flight.`;
       capacityNote.classList.add('capacity-full');
       return;
     }
@@ -1687,9 +1731,18 @@ function renderBookings() {
       (existing.bookingType || 'Seat') === bookingType &&
       existing.cls === cabinClass &&
       Number.isFinite(Number(existing.price));
+    const configuredPrice = getConfiguredBookingPrice(aircraft, bookingType, cabinClass);
     const price = keepsHistoricalPrice
-      ? Number(existing.price)
-      : getConfiguredBookingPrice(aircraft, bookingType, cabinClass);
+      ? isCharter
+        ? Number(existing.price)
+        : requestedSeats.length === getBookingSeatCount(existing)
+          ? Number(existing.price)
+          : Number(existing.price) / getBookingSeatCount(existing) * requestedSeats.length
+      : isCharter
+        ? configuredPrice
+        : configuredPrice == null
+          ? null
+          : configuredPrice * requestedSeats.length;
     if (price == null) {
       e.preventDefault();
       capacityNote.textContent = 'No valid fare is configured for this aircraft and booking type.';

@@ -101,9 +101,13 @@
       if (charterBookings.length) continue;
 
       const seatBookings = flightBookings.filter(booking => booking.bookingType !== 'Charter');
-      if (seatBookings.length > capacity) return flight;
+      const bookedSeats = seatBookings.reduce((sum, booking) => sum + getBookingSeatCount(booking), 0);
+      if (bookedSeats > capacity) return flight;
       const bookingsByClass = new Map();
-      seatBookings.forEach(booking => bookingsByClass.set(booking.cls, (bookingsByClass.get(booking.cls) || 0) + 1));
+      seatBookings.forEach(booking => bookingsByClass.set(
+        booking.cls,
+        (bookingsByClass.get(booking.cls) || 0) + getBookingSeatCount(booking)
+      ));
       for (const [cabinClass, count] of bookingsByClass) {
         if (aircraftType === 'Private' && cabinClass !== PRIVATE_CABIN_CLASS) return flight;
         if (aircraftType === 'Commercial' && cabinClass === PRIVATE_CABIN_CLASS) return flight;
@@ -191,15 +195,28 @@
     return Number(cabin?.seats) > 0 && Number.isFinite(price) && price > 0 ? price : null;
   }
 
-  function getSeatDisplayLabel(seatId) {
-    const value = String(seatId ?? '').trim().toUpperCase();
-    const generatedSeat = /^[EBFP]-(\d+[A-F])$/.exec(value);
-    return generatedSeat ? generatedSeat[1] : value;
+  function getSeatIds(seatIds) {
+    const values = Array.isArray(seatIds) ? seatIds : [seatIds];
+    return [...new Set(values.flatMap(value =>
+      String(value ?? '').split(',').map(seat => seat.trim().toUpperCase()).filter(Boolean)
+    ))];
+  }
+
+  function getBookingSeatCount(booking) {
+    if (booking?.bookingType === 'Charter') return 0;
+    return getSeatIds(booking?.seat).length || 1;
+  }
+
+  function getSeatDisplayLabel(seatIds) {
+    return getSeatIds(seatIds).map(value => {
+      const generatedSeat = /^[EBFP]-(\d+[A-F])$/.exec(value);
+      return generatedSeat ? generatedSeat[1] : value;
+    }).join(', ');
   }
 
   function getSeatMapSeats(seatCount, cabinClass, aircraftType, bookings = [], excludeBookingId = null, selectedSeatId = '') {
     if (!Number.isInteger(seatCount) || seatCount < 1) return [];
-    const selectedSeat = String(selectedSeatId ?? '').trim().toUpperCase();
+    const selectedSeats = new Set(getSeatIds(selectedSeatId));
     const seatCodes = { Economy: 'E', Business: 'B', First: 'F', Private: 'P' };
     const prefix = seatCodes[cabinClass];
     if (!prefix) return [];
@@ -229,21 +246,25 @@
       booking.cls === cabinClass && booking.bookingType !== 'Charter'
     );
     cabinBookings.forEach(booking => {
-      const bookingSeat = String(booking.seat ?? '').trim().toUpperCase();
-      let seat = seats.find(item =>
-        item.id.toUpperCase() === bookingSeat || item.label.toUpperCase() === getSeatDisplayLabel(bookingSeat)
-      );
-      if (!seat) seat = seats.find(item => !item.bookingId);
-      if (!seat) return;
-      seat.id = bookingSeat;
-      seat.label = getSeatDisplayLabel(bookingSeat);
-      seat.bookingId = booking.id;
-      seat.occupied = booking.id !== excludeBookingId;
-      seat.selected = booking.id === excludeBookingId && bookingSeat === selectedSeat;
+      const bookingSeats = getSeatIds(booking.seat);
+      if (!bookingSeats.length) bookingSeats.push('');
+      bookingSeats.forEach(bookingSeat => {
+        let seat = seats.find(item =>
+          item.id.toUpperCase() === bookingSeat || item.label.toUpperCase() === getSeatDisplayLabel(bookingSeat)
+        );
+        if (seat?.bookingId) seat = null;
+        if (!seat) seat = seats.find(item => !item.bookingId);
+        if (!seat) return;
+        seat.id = bookingSeat;
+        seat.label = getSeatDisplayLabel(bookingSeat);
+        seat.bookingId = booking.id;
+        seat.occupied = booking.id !== excludeBookingId;
+        seat.selected = booking.id === excludeBookingId && selectedSeats.has(bookingSeat);
+      });
     });
 
     seats.forEach(seat => {
-      if (seat.id.toUpperCase() === selectedSeat) seat.selected = true;
+      if (selectedSeats.has(seat.id.toUpperCase())) seat.selected = true;
     });
     return seats.map(({ bookingId, ...seat }) => seat);
   }
@@ -271,7 +292,7 @@
         capacity += seats;
         bookedSeats += flightBookings.some(booking => booking.bookingType === 'Charter')
           ? seats
-          : flightBookings.length;
+          : flightBookings.reduce((sum, booking) => sum + getBookingSeatCount(booking), 0);
       }
       if (!operated && assignedAircraft.status === 'Active') {
         const seatRevenue = Object.values(assignedAircraft.seatConfiguration || {}).reduce(
@@ -296,12 +317,12 @@
   }
 
   function findSeatConflict(bookings, flightId, seat, excludeBookingId = null) {
-    const normalizedSeat = String(seat ?? '').trim().toUpperCase();
-    if (!normalizedSeat) return null;
+    const requestedSeats = new Set(getSeatIds(seat));
+    if (!requestedSeats.size) return null;
     return bookings.find(booking =>
       booking.id !== excludeBookingId &&
       booking.flight === flightId &&
-      String(booking.seat ?? '').trim().toUpperCase() === normalizedSeat
+      getSeatIds(booking.seat).some(bookingSeat => requestedSeats.has(bookingSeat))
     ) || null;
   }
 
@@ -382,6 +403,8 @@
     completeAircraftService,
     getBookableFlights,
     getConfiguredBookingPrice,
+    getSeatIds,
+    getBookingSeatCount,
     getSeatDisplayLabel,
     getSeatMapSeats,
     getCrewAssignmentError,
