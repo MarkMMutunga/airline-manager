@@ -1,6 +1,19 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync, getSchedulableAircraft, getBookableFlights, isCancelSubmission } = require('../js/operations');
+const {
+  escapeHtml,
+  removeFlight,
+  removeAircraft,
+  removeRoute,
+  planCloudSync,
+  getSchedulableAircraft,
+  getBookableFlights,
+  isCancelSubmission,
+  flightDurationMs,
+  getFlightArrivalTime,
+  advanceFlightStatus,
+  setFlightStatus
+} = require('../js/operations');
 
 function flightWindow(flight, routes) {
   const route = routes.find(item => item.id === flight.route);
@@ -86,7 +99,8 @@ test('booking options require a non-cancelled flight with positive aircraft capa
     { id: 'f1', aircraft: 'a1', status: 'Scheduled' },
     { id: 'f2', aircraft: 'a2', status: 'Scheduled' },
     { id: 'f3', aircraft: 'a1', status: 'Cancelled' },
-    { id: 'f4', aircraft: 'missing', status: 'Scheduled' }
+    { id: 'f4', aircraft: 'missing', status: 'Scheduled' },
+    { id: 'f5', aircraft: 'a1', status: 'Arrived' }
   ];
   const aircraft = [{ id: 'a1', capacity: 100 }, { id: 'a2', capacity: 0 }];
   assert.deepEqual(getBookableFlights(flights, aircraft), [flights[0]]);
@@ -97,4 +111,74 @@ test('dialog cancel submissions are distinguishable from saves', () => {
   assert.equal(isCancelSubmission({ submitter: { value: 'cancel' } }), true);
   assert.equal(isCancelSubmission({ submitter: { value: 'default' } }), false);
   assert.equal(isCancelSubmission({}), false);
+});
+
+test('flight status advances from scheduled departure to arrival time', () => {
+  const route = { distance: 850 };
+  const flight = {
+    status: 'Boarding',
+    departure: '2026-12-13T10:00:00.000Z',
+    arrival: '2026-12-13T11:00:00.000Z'
+  };
+  assert.deepEqual(advanceFlightStatus(flight, route, Date.parse('2026-12-13T10:00:00.000Z')), { from: 'Boarding', to: 'Departed' });
+  assert.equal(flight.actualDeparture, '2026-12-13T10:00:00.000Z');
+  assert.deepEqual(advanceFlightStatus(flight, route, Date.parse('2026-12-13T11:00:00.000Z')), { from: 'Departed', to: 'Arrived' });
+  assert.equal(flight.actualArrival, '2026-12-13T11:00:00.000Z');
+  assert.equal(advanceFlightStatus(flight, route, Date.parse('2026-12-13T12:00:00.000Z')), null);
+});
+
+test('a flight that is overdue records departure before arrival on the next status check', () => {
+  const route = { distance: 850 };
+  const flight = {
+    status: 'Scheduled',
+    departure: '2026-12-13T10:00:00.000Z',
+    arrival: '2026-12-13T11:00:00.000Z'
+  };
+  const now = Date.parse('2026-12-13T12:00:00.000Z');
+  assert.deepEqual(advanceFlightStatus(flight, route, now), { from: 'Scheduled', to: 'Departed' });
+  assert.deepEqual(advanceFlightStatus(flight, route, now), { from: 'Departed', to: 'Arrived' });
+});
+
+test('delayed flights do not auto-depart or arrive from the old schedule', () => {
+  const flight = {
+    status: 'Delayed',
+    departure: '2026-12-13T10:00:00.000Z',
+    arrival: '2026-12-13T11:00:00.000Z'
+  };
+  assert.equal(advanceFlightStatus(flight, { distance: 850 }, Date.parse('2026-12-13T12:00:00.000Z')), null);
+  assert.equal(flight.status, 'Delayed');
+  assert.equal(flight.actualDeparture, undefined);
+});
+
+test('flights without a departure time are not auto-advanced', () => {
+  const flight = { status: 'Scheduled', departure: null };
+  assert.equal(advanceFlightStatus(flight, { distance: 850 }, Date.now()), null);
+  assert.equal(flight.status, 'Scheduled');
+});
+
+test('flight arrival estimate uses entered arrival time or route duration', () => {
+  const route = { distance: 1700 };
+  const departure = Date.parse('2026-12-13T10:00:00.000Z');
+  assert.equal(flightDurationMs(route), 7200000);
+  assert.equal(getFlightArrivalTime({ departure: new Date(departure).toISOString() }, route), departure + 7200000);
+  assert.equal(getFlightArrivalTime({ departure: new Date(departure).toISOString(), arrival: '2026-12-13T13:00:00.000Z' }, route), Date.parse('2026-12-13T13:00:00.000Z'));
+});
+
+test('manually marking a late flight departed moves its estimated arrival forward', () => {
+  const route = { distance: 850 };
+  const now = Date.parse('2026-12-13T12:00:00.000Z');
+  const flight = { status: 'Delayed', departure: '2026-12-13T10:00:00.000Z', arrival: '2026-12-13T11:00:00.000Z' };
+  assert.deepEqual(setFlightStatus(flight, 'Departed', route, now), { from: 'Delayed', to: 'Departed' });
+  assert.equal(flight.actualDeparture, '2026-12-13T12:00:00.000Z');
+  assert.equal(flight.arrival, '2026-12-13T13:00:00.000Z');
+  assert.deepEqual(setFlightStatus(flight, 'Arrived', route, Date.parse('2026-12-13T13:01:00.000Z')), { from: 'Departed', to: 'Arrived' });
+  assert.equal(flight.actualArrival, '2026-12-13T13:01:00.000Z');
+});
+
+test('manual departure keeps the arrival estimate long enough for the route', () => {
+  const route = { distance: 1700 };
+  const now = Date.parse('2026-12-13T12:00:00.000Z');
+  const flight = { status: 'Boarding', departure: '2026-12-13T11:00:00.000Z', arrival: '2026-12-13T13:30:00.000Z' };
+  setFlightStatus(flight, 'Departed', route, now);
+  assert.equal(flight.arrival, '2026-12-13T14:00:00.000Z');
 });

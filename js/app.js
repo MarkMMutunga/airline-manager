@@ -1,13 +1,31 @@
 const STORAGE_KEY = 'airline-ops-data-v2';
 const THEME_KEY = 'airline-ops-theme';
 const OWNER_KEY = 'airline-ops-owner';
-const { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync, getSchedulableAircraft, getBookableFlights, isCancelSubmission } = window.SkylineOperations;
+const {
+  escapeHtml,
+  removeFlight,
+  removeAircraft,
+  removeRoute,
+  planCloudSync,
+  getSchedulableAircraft,
+  getBookableFlights,
+  isCancelSubmission,
+  flightDurationMs,
+  getFlightArrivalTime,
+  advanceFlightStatus,
+  setFlightStatus
+} = window.SkylineOperations;
 const supabaseClient = window.supabase && window.SKYLINE_SUPABASE_CONFIG
   ? window.supabase.createClient(window.SKYLINE_SUPABASE_CONFIG.url, window.SKYLINE_SUPABASE_CONFIG.publishableKey)
   : null;
 let authSignUpMode = false;
 let cloudSyncQueue = Promise.resolve();
 let cloudSyncStatusTimer = 0;
+let currentViewName = 'dashboard';
+let airspaceCache = null;
+let airspaceRequest = null;
+let airspaceRequestKey = '';
+const AIRSPACE_REFRESH_INTERVAL = 240000;
 
 const defaultData = {
   flights: [],
@@ -166,7 +184,9 @@ async function syncCloudData(session) {
       return syncLocalToCloud(session);
     }
     tables.forEach((table, index) => {
-      state[table] = results[index].data.map(({ user_id, ...item }) => item);
+      state[table] = results[index].data.map(({ user_id, actual_departure, actual_arrival, ...item }) => table === 'flights'
+        ? { ...item, actualDeparture: actual_departure, actualArrival: actual_arrival }
+        : item);
     });
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     localStorage.setItem(OWNER_KEY, userId);
@@ -192,7 +212,12 @@ async function syncLocalToCloud(session) {
 
     const { data: cloudRows, error: selectError } = await supabaseClient.from(table).select('id').eq('user_id', userId);
     if (selectError) throw selectError;
-    const { rows, staleIds } = planCloudSync(state[table], cloudRows, userId);
+    const { rows: scopedRows, staleIds } = planCloudSync(state[table], cloudRows, userId);
+    const rows = table === 'flights' ? scopedRows.map(({ actualDeparture, actualArrival, ...row }) => ({
+      ...row,
+      actual_departure: actualDeparture || null,
+      actual_arrival: actualArrival || null
+    })) : scopedRows;
     if (rows.length) {
       const upsert = await supabaseClient.from(table).upsert(rows);
       if (upsert.error) throw upsert.error;
@@ -248,6 +273,7 @@ let trafficUpdateTimer = 0;
 let airspaceUpdateTimer = 0;
 
 function renderView(name) {
+  currentViewName = name;
   clearInterval(trafficUpdateTimer);
   trafficUpdateTimer = 0;
   clearInterval(airspaceUpdateTimer);
@@ -263,6 +289,19 @@ function renderView(name) {
   if (name === 'crew') renderCrew();
   if (name === 'routes') renderRoutes();
   if (name === 'bookings') renderBookings();
+}
+
+function refreshFlightStatuses(now = Date.now()) {
+  const transitions = [];
+  state.flights.forEach(flight => {
+    const route = state.routes.find(item => item.id === flight.route);
+    const transition = advanceFlightStatus(flight, route, now);
+    if (transition) transitions.push({ flight, ...transition });
+  });
+  if (!transitions.length) return;
+  transitions.forEach(({ flight, from, to }) => logActivity(`Flight ${flight.number} automatically changed from ${from} to ${to}`));
+  saveData();
+  renderView(currentViewName);
 }
 
 function getNotifications() {
@@ -299,7 +338,7 @@ function renderNotifications() {
 }
 
 function renderDashboard() {
-  document.getElementById('kpi-flights').textContent = state.flights.length;
+  document.getElementById('kpi-flights').textContent = state.flights.filter(flight => ['Boarding', 'Departed'].includes(flight.status)).length;
   document.getElementById('kpi-aircraft').textContent = state.aircraft.length;
   document.getElementById('kpi-crew').textContent = state.crew.filter(c => c.status === 'On Duty').length;
   document.getElementById('kpi-bookings').textContent = state.bookings.length;
@@ -316,51 +355,110 @@ function renderDashboard() {
   renderWeather();
 }
 
-async function renderAirspace() {
+function getNetworkAirspaceBounds() {
+  const coordinates = state.flights.flatMap(flight => {
+    const route = state.routes.find(item => item.id === flight.route);
+    if (!route) return [];
+    return [cityCoordinates[route.origin.toLowerCase()], cityCoordinates[route.dest.toLowerCase()]].filter(Boolean);
+  });
+  if (!coordinates.length) return null;
+  const latitudes = coordinates.map(point => point[0]);
+  const longitudes = coordinates.map(point => point[1]);
+  return {
+    lamin: Math.max(-85, Math.min(...latitudes) - 4),
+    lomin: Math.max(-180, Math.min(...longitudes) - 4),
+    lamax: Math.min(85, Math.max(...latitudes) + 4),
+    lomax: Math.min(180, Math.max(...longitudes) + 4)
+  };
+}
+
+async function fetchAirspaceData(force = false) {
+  const bounds = getNetworkAirspaceBounds();
+  if (!bounds) throw new Error('No mapped airports are available for live airspace data.');
+  const key = JSON.stringify(bounds);
+  if (!force && airspaceCache?.key === key && Date.now() - airspaceCache.fetchedAt < AIRSPACE_REFRESH_INTERVAL) return airspaceCache;
+  if (airspaceRequest && airspaceRequestKey === key) return airspaceRequest;
+
+  const url = new URL('https://opensky-network.org/api/states/all');
+  Object.entries(bounds).forEach(([name, value]) => url.searchParams.set(name, value.toFixed(2)));
+  airspaceRequestKey = key;
+  airspaceRequest = (async () => {
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`OpenSky returned HTTP ${response.status}.`);
+    const data = await response.json();
+    if (data.states !== null && !Array.isArray(data.states)) throw new Error('OpenSky returned an invalid state list.');
+    airspaceCache = { key, states: data.states || [], fetchedAt: Date.now() };
+    return airspaceCache;
+  })();
+  try {
+    return await airspaceRequest;
+  } finally {
+    if (airspaceRequestKey === key) {
+      airspaceRequest = null;
+      airspaceRequestKey = '';
+    }
+  }
+}
+
+function showAirspaceData(data, stale = false) {
+  const count = document.getElementById('airspace-count');
+  const status = document.getElementById('airspace-status');
+  if (!count || !status) return;
+  count.textContent = `${data.states.length.toLocaleString()} aircraft in network area`;
+  status.textContent = `${stale ? 'OpenSky data is stale' : 'OpenSky network area'} · ${new Date(data.fetchedAt).toLocaleTimeString()}`;
+}
+
+async function renderAirspace(force = false) {
   const count = document.getElementById('airspace-count');
   const status = document.getElementById('airspace-status');
   if (!count || !status) return;
   try {
-    const response = await fetch('https://opensky-network.org/api/states/all');
-    if (!response.ok) throw new Error('OpenSky request failed');
-    const data = await response.json();
-    count.textContent = `${(data.states || []).length.toLocaleString()} aircraft`;
-    status.textContent = `OpenSky live · ${new Date().toLocaleTimeString()}`;
-  } catch {
-    count.textContent = 'Unavailable';
-    status.textContent = 'OpenSky service unavailable · Local flights remain active';
+    const data = await fetchAirspaceData(force);
+    showAirspaceData(data);
+  } catch (error) {
+    const currentBounds = getNetworkAirspaceBounds();
+    if (airspaceCache && airspaceCache.key === JSON.stringify(currentBounds)) showAirspaceData(airspaceCache, true);
+    else {
+      count.textContent = currentBounds ? 'Unavailable' : 'No mapped airports';
+      status.textContent = `${error.message} Local route tracking remains available.`;
+    }
   }
 }
 
 async function addLiveAirspace(map) {
   if (!map || !document.getElementById('traffic-map')?.isConnected) return;
-  try {
-    const response = await fetch('https://opensky-network.org/api/states/all');
-    if (!response.ok) return;
-    const data = await response.json();
-    const liveLayer = L.layerGroup().addTo(map);
-    const updateMarkers = () => {
-      liveLayer.clearLayers();
-      (data.states || []).filter(stateItem => Number.isFinite(stateItem[5]) && Number.isFinite(stateItem[6])).slice(0, 300).forEach(stateItem => {
-        const callsign = (stateItem[1] || 'Unknown').trim();
-        const marker = L.marker([stateItem[6], stateItem[5]], { icon: L.divIcon({ className: 'live-aircraft-marker', html: '<span>✈</span>', iconSize: [18, 18], iconAnchor: [9, 9] }) });
-        marker.bindTooltip(`${escapeHtml(callsign)} · Live OpenSky`);
-        liveLayer.addLayer(marker);
-      });
-    };
-    updateMarkers();
-    airspaceUpdateTimer = setInterval(async () => {
-      if (!document.getElementById('traffic-map')?.isConnected) return;
-      const refresh = await fetch('https://opensky-network.org/api/states/all');
-      if (refresh.ok) {
-        const refreshedData = await refresh.json();
-        data.states = refreshedData.states;
-        updateMarkers();
+  const liveLayer = L.layerGroup().addTo(map);
+  const updateMarkers = data => {
+    if (!document.getElementById('traffic-map')?.isConnected) return;
+    liveLayer.clearLayers();
+    data.states.filter(item =>
+      Number.isFinite(item[5]) && Number.isFinite(item[6]) &&
+      item[5] >= -180 && item[5] <= 180 && item[6] >= -90 && item[6] <= 90
+    ).slice(0, 300).forEach(item => {
+      const callsign = (item[1] || 'Unknown').trim();
+      const marker = L.marker([item[6], item[5]], { icon: L.divIcon({ className: 'live-aircraft-marker', html: '<span>✈</span>', iconSize: [18, 18], iconAnchor: [9, 9] }) });
+      marker.bindTooltip(`${escapeHtml(callsign)} · Live OpenSky`);
+      liveLayer.addLayer(marker);
+    });
+  };
+  const refresh = async force => {
+    try {
+      const data = await fetchAirspaceData(force);
+      updateMarkers(data);
+      showAirspaceData(data);
+    } catch (error) {
+      const bounds = getNetworkAirspaceBounds();
+      if (airspaceCache && airspaceCache.key === JSON.stringify(bounds)) {
+        updateMarkers(airspaceCache);
+        showAirspaceData(airspaceCache, true);
+      } else {
+        const status = document.getElementById('airspace-status');
+        if (status) status.textContent = `${error.message} Retrying in ${AIRSPACE_REFRESH_INTERVAL / 60000} minutes.`;
       }
-    }, 60000);
-  } catch {
-    // The local route map remains available when OpenSky is unavailable.
-  }
+    }
+  };
+  refresh(false);
+  airspaceUpdateTimer = setInterval(() => refresh(true), AIRSPACE_REFRESH_INTERVAL);
 }
 
 function renderRevenueAnalytics() {
@@ -402,27 +500,34 @@ const cityCoordinates = {
 
 function flightProgress(flight, route) {
   if (!route || flight.status === 'Cancelled') return 0;
-  const departure = new Date(flight.departure).getTime();
-  if (!Number.isFinite(departure) || Date.now() <= departure) return 0;
-  const duration = Math.max(3600000, (Number(route.distance) || 1000) / 850 * 3600000);
-  return Math.min((Date.now() - departure) / duration, 0.99);
+  if (flight.status === 'Arrived') return 1;
+  const departure = new Date(flight.actualDeparture || flight.departure).getTime();
+  const arrival = getFlightArrivalTime(flight, route);
+  if (!Number.isFinite(departure) || !Number.isFinite(arrival) || Date.now() <= departure) return 0;
+  if (flight.status !== 'Departed' && !flight.actualDeparture) return 0;
+  return Math.max(0, Math.min((Date.now() - departure) / Math.max(1, arrival - departure), 0.99));
 }
 
 function flightProgressLabel(flight, route) {
+  if (flight.status === 'Cancelled' || flight.status === 'Delayed') return flight.status;
+  if (flight.status === 'Arrived') return 'Arrived';
+  if (flight.status === 'Departed' && !route) return 'In air';
+  if (flight.status !== 'Departed' && !flight.actualDeparture) return flight.status === 'Boarding' ? 'Boarding' : 'On ground';
   const progress = flightProgress(flight, route);
-  if (flight.status === 'Cancelled') return 'Cancelled';
   if (progress === 0) return 'On ground';
   if (progress >= 0.99) return 'Arriving';
   return `${Math.round(progress * 100)}% en route`;
 }
 
 function flightEta(flight, route) {
-  if (!route || flight.status === 'Cancelled') return 'Not available';
-  const departure = new Date(flight.departure).getTime();
-  if (!Number.isFinite(departure)) return 'Not available';
-  if (Date.now() <= departure) return `Departs ${new Date(departure).toLocaleTimeString()}`;
-  const duration = Math.max(3600000, (Number(route.distance) || 1000) / 850 * 3600000);
-  return new Date(departure + duration).toLocaleTimeString();
+  if (flight.status === 'Cancelled') return 'Not available';
+  const actualArrival = new Date(flight.actualArrival || '').getTime();
+  if (flight.status === 'Arrived' && Number.isFinite(actualArrival)) return `Arrived ${new Date(actualArrival).toLocaleTimeString()}`;
+  if (!route) return 'Not available';
+  const arrival = getFlightArrivalTime(flight, route);
+  if (!Number.isFinite(arrival)) return 'Not available';
+  if (flight.status === 'Arrived') return `Arrived ${new Date(arrival).toLocaleTimeString()}`;
+  return `ETA ${new Date(arrival).toLocaleString()}`;
 }
 
 function renderTrafficMap() {
@@ -446,7 +551,7 @@ function renderTrafficMap() {
   }).addTo(map);
   const bounds = [];
   const airports = new Map();
-  const colors = { Scheduled: '#94a3b8', Boarding: '#f59e0b', Departed: '#22c55e', Delayed: '#ef4444', Cancelled: '#64748b' };
+  const colors = { Scheduled: '#94a3b8', Boarding: '#f59e0b', Departed: '#22c55e', Arrived: '#14b8a6', Delayed: '#ef4444', Cancelled: '#64748b' };
 
   const movingPlanes = [];
   mappedFlights.forEach(flight => {
@@ -546,7 +651,9 @@ function showFlightDetails(flightId) {
       <div><dt>Aircraft</dt><dd>${escapeHtml(aircraft ? `${aircraft.tail} · ${aircraft.model}` : 'Unassigned')}</dd></div>
       <div><dt>Capacity</dt><dd>${escapeHtml(aircraft ? `${aircraft.capacity} seats` : 'Not available')}</dd></div>
       <div><dt>Distance</dt><dd>${escapeHtml(route ? `${Number(route.distance).toLocaleString()} km` : 'Not available')}</dd></div>
-      <div><dt>Estimated arrival</dt><dd>${escapeHtml(flightEta(flight, route))}</dd></div>
+      <div><dt>Arrival</dt><dd>${escapeHtml(flightEta(flight, route))}</dd></div>
+      <div><dt>Actual departure</dt><dd>${escapeHtml(flight.actualDeparture ? new Date(flight.actualDeparture).toLocaleString() : 'Not recorded')}</dd></div>
+      <div><dt>Actual arrival</dt><dd>${escapeHtml(flight.actualArrival ? new Date(flight.actualArrival).toLocaleString() : 'Not recorded')}</dd></div>
     </dl>`;
   document.getElementById('flight-detail-dialog').showModal();
 }
@@ -565,10 +672,19 @@ function downloadExport(format) {
     type = 'application/json';
   } else if (format === 'flights') {
     filename = 'skyline-ops-flights.csv';
-    content = [['Flight', 'Route', 'Aircraft', 'Departure', 'Status'], ...state.flights.map(flight => {
+    content = [['Flight', 'Route', 'Aircraft', 'Departure', 'Arrival', 'Actual departure', 'Actual arrival', 'Status'], ...state.flights.map(flight => {
       const route = state.routes.find(item => item.id === flight.route);
       const aircraft = state.aircraft.find(item => item.id === flight.aircraft);
-      return [flight.number, route ? `${route.origin} to ${route.dest}` : '', aircraft ? aircraft.tail : '', flight.departure, flight.status];
+      return [
+        flight.number,
+        route ? `${route.origin} to ${route.dest}` : '',
+        aircraft ? aircraft.tail : '',
+        flight.departure,
+        flightEta(flight, route),
+        flight.actualDeparture || '',
+        flight.actualArrival || '',
+        flight.status
+      ];
     })].map(row => row.map(csvValue).join(',')).join('\r\n');
     type = 'text/csv';
   } else {
@@ -591,6 +707,43 @@ function renderFlights() {
   const body = document.getElementById('flights-body');
   const search = document.getElementById('flight-search');
   const statusFilter = document.getElementById('flight-status-filter');
+  const form = document.getElementById('flight-form');
+  const routeSel = document.getElementById('flight-route');
+  const aircraftSel = document.getElementById('flight-aircraft');
+  const departureInput = form.elements.departure;
+  const arrivalInput = form.elements.arrival;
+  const statusInput = form.elements.status;
+  const validationNote = document.getElementById('flight-validation-note');
+  const dialogTitle = document.getElementById('flight-dialog-title');
+  const saveButton = document.getElementById('flight-save');
+  let editingFlightId = null;
+  const schedulableAircraft = getSchedulableAircraft(state.aircraft);
+
+  const dateTimeLocalValue = value => {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return '';
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  };
+  const populateAircraftOptions = currentFlight => {
+    const options = schedulableAircraft.map(aircraft => `<option value="${escapeHtml(aircraft.id)}">${escapeHtml(aircraft.tail)} ${escapeHtml(aircraft.model)}</option>`);
+    const assignedAircraft = currentFlight && state.aircraft.find(item => item.id === currentFlight.aircraft);
+    if (assignedAircraft && assignedAircraft.status !== 'Active') {
+      options.unshift(`<option value="${escapeHtml(assignedAircraft.id)}">${escapeHtml(assignedAircraft.tail)} ${escapeHtml(assignedAircraft.model)} (${escapeHtml(assignedAircraft.status)} · currently assigned)</option>`);
+    }
+    aircraftSel.innerHTML = '<option value="" selected disabled>Choose active aircraft</option>' + options.join('');
+  };
+
+  const updateArrivalEstimate = () => {
+    if (arrivalInput.dataset.manual === 'true') return;
+    const route = state.routes.find(item => item.id === routeSel.value);
+    const departure = new Date(departureInput.value).getTime();
+    if (!route || !Number.isFinite(departure)) {
+      arrivalInput.value = '';
+      return;
+    }
+    arrivalInput.value = dateTimeLocalValue(new Date(departure + flightDurationMs(route)).toISOString());
+  };
+
   const renderRows = () => {
     const query = search.value.trim().toLowerCase();
     const selectedStatus = statusFilter.value;
@@ -601,18 +754,34 @@ function renderFlights() {
       return (!query || searchable.includes(query)) && (selectedStatus === 'all' || f.status === selectedStatus);
     });
     body.innerHTML = visibleFlights.map(f => {
-    const route = state.routes.find(r => r.id === f.route);
-    const ac = state.aircraft.find(a => a.id === f.aircraft);
-    return `<tr>
-      <td><button class="flight-link" data-flight-detail="${escapeHtml(f.id)}">${escapeHtml(f.number)}</button></td>
-      <td>${escapeHtml(route ? route.origin + ' → ' + route.dest : '-')}</td>
-      <td>${escapeHtml(ac ? ac.tail : '-')}</td>
-      <td>${escapeHtml(new Date(f.departure).toLocaleString())}</td>
-      <td><span class="status ${escapeHtml(f.status)}">${escapeHtml(f.status)}</span></td>
-      <td class="actions"><button data-del-flight="${escapeHtml(f.id)}">Delete</button></td>
-    </tr>`;
-    }).join('') || '<tr><td class="empty-table" colspan="6">No flights match these filters.</td></tr>';
+      const route = state.routes.find(r => r.id === f.route);
+      const ac = state.aircraft.find(a => a.id === f.aircraft);
+      const statusOptions = ['Scheduled', 'Boarding', 'Departed', 'Arrived', 'Delayed', 'Cancelled']
+        .map(status => `<option ${status === f.status ? 'selected' : ''}>${status}</option>`).join('');
+      return `<tr>
+        <td><button class="flight-link" data-flight-detail="${escapeHtml(f.id)}">${escapeHtml(f.number)}</button></td>
+        <td>${escapeHtml(route ? route.origin + ' → ' + route.dest : '-')}</td>
+        <td>${escapeHtml(ac ? ac.tail : '-')}</td>
+        <td>${escapeHtml(new Date(f.departure).toLocaleString())}</td>
+        <td>${escapeHtml(flightEta(f, route))}</td>
+        <td><span class="status ${escapeHtml(f.status)}">${escapeHtml(f.status)}</span><div class="flight-status-control"><select data-flight-status="${escapeHtml(f.id)}" aria-label="Set status for ${escapeHtml(f.number)}">${statusOptions}</select><button data-save-flight-status="${escapeHtml(f.id)}">Update</button></div></td>
+        <td class="actions"><button data-edit-flight="${escapeHtml(f.id)}">Edit</button><button data-del-flight="${escapeHtml(f.id)}">Delete</button></td>
+      </tr>`;
+    }).join('') || '<tr><td class="empty-table" colspan="7">No flights match these filters.</td></tr>';
     body.querySelectorAll('[data-flight-detail]').forEach(button => button.onclick = () => showFlightDetails(button.dataset.flightDetail));
+    body.querySelectorAll('[data-edit-flight]').forEach(button => button.onclick = () => openFlightEditor(button.dataset.editFlight));
+    body.querySelectorAll('[data-save-flight-status]').forEach(button => button.onclick = () => {
+      const flight = state.flights.find(item => item.id === button.dataset.saveFlightStatus);
+      const selectedStatus = button.closest('tr').querySelector('[data-flight-status]').value;
+      if (!flight) return;
+      const route = state.routes.find(item => item.id === flight.route);
+      const transition = setFlightStatus(flight, selectedStatus, route, Date.now());
+      if (!transition) return;
+      logActivity(`Flight ${flight.number} status changed from ${transition.from} to ${transition.to}`);
+      saveData();
+      renderNotifications();
+      renderRows();
+    });
     body.querySelectorAll('[data-del-flight]').forEach(button => button.onclick = () => {
       const flight = removeFlight(state, button.dataset.delFlight);
       if (!flight) return;
@@ -624,36 +793,37 @@ function renderFlights() {
   search.oninput = renderRows;
   statusFilter.onchange = renderRows;
   renderRows();
-  const routeSel = document.getElementById('flight-route');
   routeSel.innerHTML = '<option value="" selected disabled>Choose a route</option>' + state.routes.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.code)} ${escapeHtml(r.origin)}→${escapeHtml(r.dest)}</option>`).join('');
-  const acSel = document.getElementById('flight-aircraft');
-  const schedulableAircraft = getSchedulableAircraft(state.aircraft);
-  acSel.innerHTML = '<option value="" selected disabled>Choose active aircraft</option>' + schedulableAircraft.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.tail)} ${escapeHtml(a.model)}</option>`).join('');
+  populateAircraftOptions(null);
 
   const addFlightButton = document.getElementById('add-flight');
   const flightCanBeCreated = state.routes.length > 0 && schedulableAircraft.length > 0;
   addFlightButton.disabled = !flightCanBeCreated;
   addFlightButton.title = flightCanBeCreated ? '' : 'Add a route and active aircraft before scheduling a flight.';
-  addFlightButton.onclick = () => document.getElementById('flight-dialog').showModal();
-  const form = document.getElementById('flight-form');
-  const saveFlightButton = form.querySelector('button[value="default"]');
-  saveFlightButton.disabled = !flightCanBeCreated;
-  const validationNote = document.getElementById('flight-validation-note');
+  addFlightButton.onclick = () => openFlightEditor();
+
   const updateFlightValidation = () => {
     const values = Object.fromEntries(new FormData(form));
     const aircraft = state.aircraft.find(item => item.id === values.aircraft);
-    const conflict = findAircraftConflict(values.aircraft, values.route, values.departure);
+    const currentFlight = state.flights.find(item => item.id === editingFlightId);
+    const canKeepAircraft = currentFlight?.aircraft === aircraft?.id;
+    const departure = new Date(values.departure).getTime();
+    const arrival = new Date(values.arrival).getTime();
+    const conflict = findAircraftConflict(values.aircraft, values.route, values.departure, editingFlightId, values.arrival);
     if (!state.routes.length) {
       validationNote.textContent = 'Add a route before scheduling a flight.';
       validationNote.classList.add('flight-validation-error');
-    } else if (!schedulableAircraft.length) {
+    } else if (!schedulableAircraft.length && !canKeepAircraft) {
       validationNote.textContent = 'Add an active aircraft before scheduling a flight.';
       validationNote.classList.add('flight-validation-error');
     } else if (!values.route || !values.aircraft) {
       validationNote.textContent = 'Choose a route and active aircraft.';
       validationNote.classList.add('flight-validation-error');
-    } else if (aircraft && aircraft.status !== 'Active') {
+    } else if (aircraft && aircraft.status !== 'Active' && !canKeepAircraft) {
       validationNote.textContent = `${aircraft.tail} is ${aircraft.status.toLowerCase()} and cannot be scheduled.`;
+      validationNote.classList.add('flight-validation-error');
+    } else if (!Number.isFinite(departure) || !Number.isFinite(arrival) || arrival <= departure) {
+      validationNote.textContent = 'Arrival time must be later than departure time.';
       validationNote.classList.add('flight-validation-error');
     } else if (conflict) {
       validationNote.textContent = `Aircraft conflict: ${conflict.number} overlaps this departure.`;
@@ -663,24 +833,85 @@ function renderFlights() {
       validationNote.classList.remove('flight-validation-error');
     }
   };
-  form.querySelectorAll('select, input[name="departure"]').forEach(field => field.onchange = updateFlightValidation);
+  routeSel.onchange = () => {
+    if (arrivalInput.dataset.manual !== 'true') updateArrivalEstimate();
+    updateFlightValidation();
+  };
+  departureInput.onchange = () => {
+    if (arrivalInput.dataset.manual !== 'true') updateArrivalEstimate();
+    updateFlightValidation();
+  };
+  arrivalInput.oninput = () => {
+    arrivalInput.dataset.manual = 'true';
+    updateFlightValidation();
+  };
+  aircraftSel.onchange = updateFlightValidation;
+  statusInput.onchange = updateFlightValidation;
+
+  function openFlightEditor(flightId = null) {
+    const flight = flightId ? state.flights.find(item => item.id === flightId) : null;
+    if (flightId && !flight) return;
+    editingFlightId = flight?.id || null;
+    form.reset();
+    populateAircraftOptions(flight);
+    dialogTitle.textContent = flight ? `Edit Flight ${flight.number}` : 'Add Flight';
+    saveButton.textContent = flight ? 'Save Changes' : 'Save Flight';
+    saveButton.disabled = flight ? !flight.route || !flight.aircraft : !flightCanBeCreated;
+    if (flight) {
+      form.elements.number.value = flight.number;
+      routeSel.value = flight.route || '';
+      aircraftSel.value = flight.aircraft || '';
+      departureInput.value = dateTimeLocalValue(flight.departure);
+      arrivalInput.value = dateTimeLocalValue(getFlightArrivalTime(flight, state.routes.find(item => item.id === flight.route)));
+      arrivalInput.dataset.manual = flight.arrival ? 'true' : 'false';
+      statusInput.value = flight.status;
+    } else {
+      arrivalInput.dataset.manual = 'false';
+    }
+    updateFlightValidation();
+    document.getElementById('flight-dialog').showModal();
+  }
+
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
     if (isCancelSubmission(e)) return;
     const route = state.routes.find(item => item.id === v.route);
     const aircraft = state.aircraft.find(item => item.id === v.aircraft);
-    const conflict = findAircraftConflict(v.aircraft, v.route, v.departure);
-    if (!route || !aircraft || aircraft.status !== 'Active' || conflict) {
+    const existing = state.flights.find(item => item.id === editingFlightId);
+    const canKeepAircraft = existing?.aircraft === aircraft?.id;
+    const departure = new Date(v.departure).getTime();
+    const arrival = new Date(v.arrival).getTime();
+    const conflict = findAircraftConflict(v.aircraft, v.route, v.departure, editingFlightId, v.arrival);
+    if (!route || !aircraft || (aircraft.status !== 'Active' && !canKeepAircraft) ||
+      !Number.isFinite(departure) || !Number.isFinite(arrival) || arrival <= departure || conflict) {
       e.preventDefault();
       updateFlightValidation();
       return;
     }
-    state.flights.push({ id: uid(), number: v.number, route: v.route, aircraft: v.aircraft, departure: v.departure, status: v.status });
-    logActivity('Flight ' + v.number + ' scheduled');
+
+    let flight = existing;
+    if (!flight) {
+      flight = { id: uid(), status: 'Scheduled' };
+      state.flights.push(flight);
+    }
+    Object.assign(flight, {
+      number: v.number,
+      route: v.route,
+      aircraft: v.aircraft,
+      departure: new Date(v.departure).toISOString(),
+      arrival: new Date(v.arrival).toISOString()
+    });
+    const transition = setFlightStatus(flight, v.status, route, Date.now());
+    if (!existing && v.status === 'Scheduled') {
+      logActivity(`Flight ${v.number} scheduled`);
+    } else if (transition) {
+      logActivity(`Flight ${v.number} status changed from ${transition.from} to ${transition.to}`);
+    } else if (existing) {
+      logActivity(`Flight ${v.number} details updated`);
+    }
     saveData();
     renderFlights();
   };
-  updateFlightValidation();
 }
 
 function aircraftMetrics(aircraft) {
@@ -775,8 +1006,8 @@ function flightWindow(flight) {
   const route = state.routes.find(item => item.id === flight.route);
   const start = new Date(flight.departure).getTime();
   if (!route || !Number.isFinite(start)) return null;
-  const duration = Math.max(3600000, (Number(route.distance) || 1000) / 850 * 3600000);
-  return { start, end: start + duration };
+  const end = getFlightArrivalTime(flight, route);
+  return Number.isFinite(end) && end > start ? { start, end } : null;
 }
 
 function findCrewConflict(crewId, flightId) {
@@ -791,10 +1022,10 @@ function findCrewConflict(crewId, flightId) {
   return targetWindow.start < assignedWindow.end && targetWindow.end > assignedWindow.start ? assignedFlight : null;
 }
 
-function findAircraftConflict(aircraftId, routeId, departure) {
-  const targetWindow = flightWindow({ route: routeId, departure });
+function findAircraftConflict(aircraftId, routeId, departure, excludeFlightId = null, arrival = null) {
+  const targetWindow = flightWindow({ route: routeId, departure, arrival });
   if (!targetWindow) return null;
-  return state.flights.find(flight => flight.aircraft === aircraftId && flight.status !== 'Cancelled' && (() => {
+  return state.flights.find(flight => flight.id !== excludeFlightId && flight.aircraft === aircraftId && flight.status !== 'Cancelled' && (() => {
     const existingWindow = flightWindow(flight);
     return existingWindow && targetWindow.start < existingWindow.end && targetWindow.end > existingWindow.start;
   })()) || null;
@@ -804,7 +1035,7 @@ function openCrewAssignment(crewId) {
   const crewSelect = document.getElementById('assignment-crew');
   const flightSelect = document.getElementById('assignment-flight');
   crewSelect.innerHTML = state.crew.map(crew => `<option value="${escapeHtml(crew.id)}" ${crew.id === crewId ? 'selected' : ''}>${escapeHtml(crew.name)} · ${escapeHtml(crew.role)}</option>`).join('');
-  flightSelect.innerHTML = '<option value="">Unassigned</option>' + state.flights.filter(flight => flight.status !== 'Cancelled').map(flight => `<option value="${escapeHtml(flight.id)}">${escapeHtml(flight.number)} · ${escapeHtml(flight.status)}</option>`).join('');
+  flightSelect.innerHTML = '<option value="">Unassigned</option>' + state.flights.filter(flight => !['Cancelled', 'Arrived'].includes(flight.status)).map(flight => `<option value="${escapeHtml(flight.id)}">${escapeHtml(flight.number)} · ${escapeHtml(flight.status)}</option>`).join('');
   const crew = state.crew.find(item => item.id === crewId);
   flightSelect.value = crew?.flight || '';
   const assignmentNote = document.getElementById('assignment-note');
@@ -860,7 +1091,7 @@ function renderBookings() {
       <td class="actions"><button data-del="${escapeHtml(b.id)}">Delete</button></td>
     </tr>`;
   }).join('');
-  capacitySummary.innerHTML = state.flights.filter(flight => flight.status !== 'Cancelled').map(flight => {
+  capacitySummary.innerHTML = state.flights.filter(flight => !['Cancelled', 'Arrived'].includes(flight.status)).map(flight => {
     const aircraft = state.aircraft.find(item => item.id === flight.aircraft);
     const booked = state.bookings.filter(booking => booking.flight === flight.id).length;
     const capacity = aircraft?.capacity || 0;
@@ -897,7 +1128,7 @@ function renderBookings() {
     const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
     const booked = state.bookings.filter(booking => booking.flight === v.flight).length;
     const capacity = Number(aircraft?.capacity);
-    if (!flight || flight.status === 'Cancelled' || !aircraft || !Number.isFinite(capacity) || capacity <= 0) {
+    if (!flight || ['Cancelled', 'Arrived'].includes(flight.status) || !aircraft || !Number.isFinite(capacity) || capacity <= 0) {
       e.preventDefault();
       capacityNote.textContent = 'Choose a non-cancelled flight with an aircraft that has seat capacity.';
       capacityNote.classList.add('capacity-full');
@@ -931,4 +1162,9 @@ document.getElementById('export-toggle').addEventListener('click', () => documen
 document.querySelectorAll('[data-export]').forEach(button => button.addEventListener('click', () => downloadExport(button.dataset.export)));
 configureAuthUi();
 setInterval(() => { document.getElementById('clock').textContent = new Date().toLocaleString(); }, 1000);
+setInterval(() => refreshFlightStatuses(), 15000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshFlightStatuses();
+});
 renderView('dashboard');
+refreshFlightStatuses();

@@ -49,14 +49,81 @@
 
   function getBookableFlights(flights, aircraft) {
     const capacityByAircraft = new Map(aircraft.map(item => [item.id, Number(item.capacity)]));
-    return flights.filter(flight => flight.status !== 'Cancelled' && capacityByAircraft.get(flight.aircraft) > 0);
+    return flights.filter(flight => !['Cancelled', 'Arrived'].includes(flight.status) && capacityByAircraft.get(flight.aircraft) > 0);
   }
 
   function isCancelSubmission(event) {
     return event.submitter?.value === 'cancel';
   }
 
-  const operations = { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync, getSchedulableAircraft, getBookableFlights, isCancelSubmission };
+  function flightDurationMs(route) {
+    return Math.max(3600000, (Number(route?.distance) || 1000) / 850 * 3600000);
+  }
+
+  function timestamp(value) {
+    return value == null || value === '' ? NaN : new Date(value).getTime();
+  }
+
+  function getFlightArrivalTime(flight, route) {
+    if (!route) return NaN;
+    const arrival = timestamp(flight.arrival);
+    if (Number.isFinite(arrival)) return arrival;
+    const departure = timestamp(flight.actualDeparture || flight.departure);
+    return Number.isFinite(departure) ? departure + flightDurationMs(route) : NaN;
+  }
+
+  function advanceFlightStatus(flight, route, now) {
+    const previousStatus = flight.status;
+    const scheduledDeparture = timestamp(flight.departure);
+    if (['Scheduled', 'Boarding'].includes(flight.status) && Number.isFinite(scheduledDeparture) && scheduledDeparture <= now) {
+      flight.status = 'Departed';
+      flight.actualDeparture = flight.actualDeparture || new Date(scheduledDeparture).toISOString();
+      return { from: previousStatus, to: flight.status };
+    }
+    if (flight.status === 'Departed' && getFlightArrivalTime(flight, route) <= now) {
+      flight.status = 'Arrived';
+      flight.actualArrival = flight.actualArrival || new Date(getFlightArrivalTime(flight, route)).toISOString();
+    }
+    return previousStatus === flight.status ? null : { from: previousStatus, to: flight.status };
+  }
+
+  function setFlightStatus(flight, status, route, now) {
+    if (flight.status === status) return null;
+    const previousStatus = flight.status;
+    flight.status = status;
+    if (status === 'Departed') {
+      flight.actualDeparture = new Date(now).toISOString();
+      delete flight.actualArrival;
+      const currentArrival = timestamp(flight.arrival);
+      const estimatedArrival = now + flightDurationMs(route);
+      if (route && (!Number.isFinite(currentArrival) || currentArrival < estimatedArrival)) {
+        flight.arrival = new Date(estimatedArrival).toISOString();
+      }
+    } else if (status === 'Arrived') {
+      if (!flight.actualDeparture && Number.isFinite(timestamp(flight.departure))) flight.actualDeparture = flight.departure;
+      flight.actualArrival = new Date(now).toISOString();
+    } else {
+      delete flight.actualDeparture;
+      delete flight.actualArrival;
+    }
+    return { from: previousStatus, to: status };
+  }
+
+  const operations = {
+    escapeHtml,
+    removeFlight,
+    removeAircraft,
+    removeRoute,
+    planCloudSync,
+    getSchedulableAircraft,
+    getBookableFlights,
+    isCancelSubmission,
+    flightDurationMs,
+    timestamp,
+    getFlightArrivalTime,
+    advanceFlightStatus,
+    setFlightStatus
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = operations;
   root.SkylineOperations = operations;
 })(typeof window === 'undefined' ? globalThis : window);

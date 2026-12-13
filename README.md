@@ -9,10 +9,10 @@ The application provides an operational view of a small airline demo environment
 ## Features
 
 - **Operations dashboard**: KPIs for flights, aircraft, crew, bookings, revenue, and on-time performance.
-- **Interactive world map**: Airports, routes, and in-progress flight visualization based on departure time and route distance.
-- **Live airspace context**: OpenSky airspace count and sampled aircraft markers, with graceful fallback when the public endpoint is unavailable.
+- **Interactive world map**: Airports, routes, and in-progress flight visualization based on departure and arrival times.
+- **Live airspace context**: Nearby OpenSky aircraft count and sampled markers, with bounded-area requests, shared four-minute polling, stale-data indication, and graceful fallback when the public endpoint is unavailable. These public-airspace aircraft are separate from the app's scheduled route simulation.
 - **Airport weather**: Current weather from Open-Meteo and operational weather alerts.
-- **Flight management**: Clickable flight details, status filtering, search, estimated arrival, progress, active-aircraft availability checks, and overlapping schedule validation.
+- **Flight management**: Editable schedules and statuses, automatic departure/arrival transitions based on the schedule, arrival estimates, progress, active-aircraft availability checks, and overlapping schedule validation.
 - **Crew management**: Flight assignment/reassignment with overlap conflict protection and duty-hour review indicators.
 - **Aircraft management**: Utilization and maintenance attention indicators.
 - **Route analytics**: Flights, bookings, revenue, load factor, and full-flight revenue forecast by route.
@@ -90,7 +90,7 @@ Cloud persistence is optional and requires the database schema to be installed:
 
 1. Open the Supabase project SQL Editor.
 2. Run the contents of `supabase-schema.sql`.
-3. Keep Row Level Security enabled on every table.
+3. Keep Row Level Security enabled on every table. Re-run the schema after upgrading; it adds the flight arrival timestamp columns needed by the updated app.
 4. Sign in to Skyline Ops with a configured Supabase user.
 
 Behavior after setup:
@@ -117,7 +117,7 @@ The app reads Supabase configuration from `js/supabase-config.js`.
 | Leaflet | Interactive map rendering | Loaded by the app |
 | OpenStreetMap | Map tiles/attribution | Requires internet access |
 | Open-Meteo | Airport weather | Requires internet access |
-| OpenSky Network | Live airspace aircraft count/markers | Public endpoint may be rate-limited/unavailable; app falls back gracefully |
+| OpenSky Network | Nearby airspace aircraft count/markers | Public endpoint may be rate-limited/unavailable; requests are bounded around network airports and the app falls back gracefully |
 | Google Fonts | Space Grotesk / DM Mono | Requires internet access |
 | Supabase | Auth and optional cloud sync | Requires valid project config and schema |
 
@@ -154,6 +154,7 @@ A GitHub Actions workflow is provided at `.github/workflows/deploy.yml`.
 - Keep state changes centralized in `js/app.js` and preserve the existing template-based view structure.
 - This project has no bundler; edit source files directly.
 - Schedule checks use route distance and an estimated cruise speed of **850 km/h** to calculate flight windows. This supports local validation and visualization and is **not** a substitute for certified dispatch or aviation scheduling software.
+- Flights transition from Scheduled/Boarding to Departed at scheduled departure, then to Arrived at scheduled arrival. Delayed flights require an explicit status update; manual status updates record the time of the user action.
 - When changing behavior, run `npm test` and verify affected UI flows manually in a browser.
 
 ## Security Notes

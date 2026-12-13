@@ -56,7 +56,7 @@
       <div class="card"><span>On-Time %</span><strong id="kpi-ontime">100%</strong></div>
     </div>
     <section class="airspace-panel">
-      <div><span class="eyebrow">Live airspace</span><strong id="airspace-count">Connecting...</strong></div>
+      <div><span class="eyebrow">Nearby live airspace</span><strong id="airspace-count">Connecting...</strong></div>
       <span id="airspace-status">OpenSky Network</span>
     </section>
     <section class="analytics-panel">
@@ -82,6 +82,7 @@
         <span><i class="legend-dot airport-dot"></i>Airport</span>
         <span><i class="legend-dot scheduled-dot"></i>Scheduled</span>
         <span><i class="legend-dot active-dot"></i>Boarding / Departed</span>
+        <span><i class="legend-dot arrived-dot"></i>Arrived</span>
         <span><i class="legend-dot delayed-dot"></i>Delayed</span>
       </div>
     </section>
@@ -174,24 +175,25 @@
     </div>
     <div class="table-tools">
       <label class="search-field"><span>Search flights</span><input id="flight-search" type="search" placeholder="Flight number, route, aircraft"></label>
-      <label class="filter-field"><span>Status</span><select id="flight-status-filter"><option value="all">All statuses</option><option>Scheduled</option><option>Boarding</option><option>Departed</option><option>Delayed</option><option>Cancelled</option></select></label>
+      <label class="filter-field"><span>Status</span><select id="flight-status-filter"><option value="all">All statuses</option><option>Scheduled</option><option>Boarding</option><option>Departed</option><option>Arrived</option><option>Delayed</option><option>Cancelled</option></select></label>
     </div>
     <table>
-      <thead><tr><th>Flight #</th><th>Route</th><th>Aircraft</th><th>Departure</th><th>Status</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Flight #</th><th>Route</th><th>Aircraft</th><th>Departure</th><th>Arrival</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody id="flights-body"></tbody>
     </table>
     <dialog id="flight-dialog">
       <form id="flight-form" method="dialog">
-        <h3>Add Flight</h3>
+        <h3 id="flight-dialog-title">Add Flight</h3>
         <label>Flight #<input name="number" required></label>
         <label>Route<select name="route" id="flight-route" required></select></label>
         <label>Aircraft<select name="aircraft" id="flight-aircraft" required></select></label>
         <label>Departure<input name="departure" type="datetime-local" required></label>
-        <label>Status<select name="status"><option>Scheduled</option><option>Boarding</option><option>Departed</option><option>Delayed</option><option>Cancelled</option></select></label>
+        <label>Arrival<input name="arrival" type="datetime-local" required></label>
+        <label>Status<select name="status"><option>Scheduled</option><option>Boarding</option><option>Departed</option><option>Arrived</option><option>Delayed</option><option>Cancelled</option></select></label>
         <p id="flight-validation-note" class="flight-validation-note" aria-live="polite"></p>
         <div class="dialog-actions">
           <button value="cancel" formnovalidate>Cancel</button>
-          <button value="default">Save</button>
+          <button id="flight-save" value="default">Save</button>
         </div>
       </form>
     </dialog>

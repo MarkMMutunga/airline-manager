@@ -37,6 +37,7 @@ main { padding: 20px; max-width: 1200px; margin: 0 auto; }
 .plane-marker { display: grid; place-items: center; color: #22c55e; font-size: 24px; text-shadow: 0 1px 3px #0f172a; }
 .plane-marker.scheduled { color: #cbd5e1; }
 .plane-marker.boarding { color: #f59e0b; }
+.plane-marker.arrived { color: #14b8a6; }
 .plane-marker.delayed { color: #ef4444; }
 .plane-marker.cancelled { color: #94a3b8; }
 .map-legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 12px 18px 14px; color: #cbd5e1; font-size: 12px; }
@@ -45,6 +46,7 @@ main { padding: 20px; max-width: 1200px; margin: 0 auto; }
 .airport-dot { background: #0ea5e9; border: 2px solid #e2e8f0; }
 .scheduled-dot { background: #94a3b8; }
 .active-dot { background: #22c55e; }
+.arrived-dot { background: #14b8a6; }
 .delayed-dot { background: #ef4444; }
 .weather-panel { margin: 0 0 28px; background: #1e293b; border: 1px solid #334155; border-radius: 10px; overflow: hidden; }
 .weather-source { color: #94a3b8; font-size: 12px; white-space: nowrap; }
@@ -64,6 +66,10 @@ th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155;
 th { background: #0f172a; color: #94a3b8; }
 tr:last-child td { border-bottom: none; }
 .actions button { background: #ef4444; color: #fff; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 12px; }
+.actions button[data-edit-flight] { background: var(--teal); }
+.flight-status-control { display: flex; align-items: center; gap: 5px; margin-top: 6px; }
+.flight-status-control select { max-width: 115px; padding: 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font-size: 11px; }
+.flight-status-control button { padding: 4px 7px; border: 0; border-radius: 5px; background: var(--teal); color: #fff; font: 600 10px "Space Grotesk", sans-serif; cursor: pointer; }
 dialog { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 10px; padding: 20px; }
 dialog::backdrop { background: rgba(0,0,0,.6); }
 dialog form { display: flex; flex-direction: column; gap: 10px; min-width: 320px; }
@@ -79,6 +85,7 @@ dialog input, dialog select { padding: 8px; border-radius: 6px; border: 1px soli
 .status.Scheduled { background: #334155; }
 .status.Boarding { background: #f59e0b; color: #000; }
 .status.Departed { background: #10b981; color: #000; }
+.status.Arrived { background: #14b8a6; color: #000; }
 .status.Delayed { background: #ef4444; }
 .status.Cancelled { background: #6b7280; }
 .status.Active { background: #10b981; color: #000; }
@@ -161,12 +168,14 @@ main { position: relative; z-index: 1; width: min(1280px, 100%); padding: 42px c
 .plane-marker { color: #1ca391; text-shadow: 0 1px 3px rgba(23,37,42,.35); }
 .plane-marker.scheduled { color: #71848a; }
 .plane-marker.boarding { color: var(--amber); }
+.plane-marker.arrived { color: var(--teal); }
 .plane-marker.delayed { color: var(--coral); }
 .plane-marker.cancelled { color: #839094; }
 .live-aircraft-marker { display: grid; place-items: center; color: #e5674f; font-size: 15px; opacity: .8; text-shadow: 0 1px 2px rgba(23,37,42,.4); }
 .map-legend { padding: 12px 21px 15px; color: var(--muted); font-size: 11px; }
 .airport-dot { background: var(--teal); border-color: #d5efea; }
 .active-dot { background: #1ca391; }
+.arrived-dot { background: var(--teal); }
 .delayed-dot { background: var(--coral); }
 .weather-grid { padding: 0 21px 21px; }
 .weather-card { min-height: 108px; padding: 14px; background: #f6f8f4; border: 1px solid var(--line); border-radius: 8px; }
@@ -272,7 +281,7 @@ dialog input:focus, dialog select:focus { border-color: var(--teal); box-shadow:
 .status { font: 500 10px "DM Mono", monospace; }
 .status.Scheduled { background: #e7ecec; color: #617074; }
 .status.Boarding { background: #fff0cf; color: #906314; }
-.status.Departed, .status.Active, .status.Available { background: #d9f3ed; color: #087f75; }
+.status.Departed, .status.Arrived, .status.Active, .status.Available { background: #d9f3ed; color: #087f75; }
 .status.Delayed, .status.Grounded { background: #ffe0da; color: #b94d3b; }
 .status.Cancelled, .status.Off { background: #e8ebec; color: #687578; }
 @media (max-width: 900px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -327,6 +336,6 @@ body.dark-theme .notification-empty { background: #1e3032; }
 body.dark-theme .airspace-panel { background: rgba(24,37,40,.72); }
 body.dark-theme .status.Scheduled { background: #2a3b3d; color: #b7c8c3; }
 body.dark-theme .status.Boarding { background: #4a3b21; color: #f0c66c; }
-body.dark-theme .status.Departed, body.dark-theme .status.Active, body.dark-theme .status.Available { background: #214841; color: #75d7c8; }
+body.dark-theme .status.Departed, body.dark-theme .status.Arrived, body.dark-theme .status.Active, body.dark-theme .status.Available { background: #214841; color: #75d7c8; }
 body.dark-theme .status.Delayed, body.dark-theme .status.Grounded { background: #4b2f2c; color: #ff9a84; }
 body.dark-theme .status.Cancelled, body.dark-theme .status.Off { background: #2a3b3d; color: #b7c8c3; }

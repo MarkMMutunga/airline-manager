@@ -1,5 +1,5 @@
 -- Skyline Ops Supabase schema
--- Run this once in Supabase SQL Editor before enabling cloud sync.
+-- Run in Supabase SQL Editor before enabling cloud sync and again after schema updates.
 
 create table if not exists public.flights (
   id text primary key,
@@ -8,8 +8,15 @@ create table if not exists public.flights (
   route text,
   aircraft text,
   departure timestamptz,
+  arrival timestamptz,
+  actual_departure timestamptz,
+  actual_arrival timestamptz,
   status text not null
 );
+
+alter table public.flights add column if not exists arrival timestamptz;
+alter table public.flights add column if not exists actual_departure timestamptz;
+alter table public.flights add column if not exists actual_arrival timestamptz;
 
 create table if not exists public.aircraft (
   id text primary key,
