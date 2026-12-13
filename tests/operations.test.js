@@ -16,6 +16,8 @@ const {
   completeAircraftService,
   getBookableFlights,
   getConfiguredBookingPrice,
+  getSeatDisplayLabel,
+  getSeatMapSeats,
   getCrewAssignmentError,
   getRouteAnalytics,
   findSeatConflict,
@@ -145,6 +147,25 @@ test('configured fares are authoritative and charters remove flights from seat s
   assert.equal(getConfiguredBookingPrice(aircraft, 'Seat', 'Economy'), null);
   const flights = [{ id: 'f1', aircraft: 'a1', status: 'Scheduled' }];
   assert.deepEqual(getBookableFlights(flights, [aircraft], [{ flight: 'f1', bookingType: 'Charter' }]), []);
+});
+
+test('seat map matches configured cabin capacity and recognizes legacy seat labels', () => {
+  const bookings = [{ id: 'b1', cls: 'Economy', seat: '12A', bookingType: 'Seat' }];
+  const map = getSeatMapSeats(80, 'Economy', 'Commercial', bookings);
+  const occupiedSeat = map.find(seat => seat.label === '12A');
+  assert.equal(map.length, 80);
+  assert.equal(occupiedSeat.id, '12A');
+  assert.equal(occupiedSeat.occupied, true);
+  const editingMap = getSeatMapSeats(80, 'Economy', 'Commercial', bookings, 'b1', '12A');
+  assert.equal(editingMap.find(seat => seat.id === '12A').occupied, false);
+  assert.equal(editingMap.find(seat => seat.id === '12A').selected, true);
+  const changingSeatMap = getSeatMapSeats(80, 'Economy', 'Commercial', bookings, 'b1', 'E-1B');
+  assert.equal(changingSeatMap.find(seat => seat.id === '12A').selected, false);
+  assert.equal(changingSeatMap.find(seat => seat.id === 'E-1B').selected, true);
+  const privateMap = getSeatMapSeats(3, 'Private', 'Private');
+  assert.deepEqual(privateMap.map(seat => seat.label), ['1A', '1C', '2A']);
+  assert.equal(getSeatDisplayLabel('B-1A'), '1A');
+  assert.equal(getSeatDisplayLabel('12A'), '12A');
 });
 
 test('route analytics exclude cancelled flights and inactive unflown capacity', () => {

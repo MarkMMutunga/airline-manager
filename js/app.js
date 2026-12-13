@@ -16,6 +16,8 @@ const {
   validateAircraftConfiguration,
   getAircraftBookingConflict,
   getConfiguredBookingPrice,
+  getSeatDisplayLabel,
+  getSeatMapSeats,
   getCrewAssignmentError,
   getRouteAnalytics,
   normalizeAircraftConfiguration,
@@ -1337,12 +1339,18 @@ function renderBookings() {
   const bookingTypeSelect = document.getElementById('booking-type');
   const bookingSeatField = document.getElementById('booking-seat-field');
   const bookingSeatInput = document.getElementById('booking-seat');
+  const bookingSeatDisplay = document.getElementById('booking-seat-display');
   const bookingClassField = document.getElementById('booking-class-field');
   const bookingClassSelect = document.getElementById('booking-class');
   const bookingPriceInput = document.getElementById('booking-price');
   const bookingPriceNote = document.getElementById('booking-price-note');
+  const seatMapPanel = document.getElementById('seat-map-panel');
+  const seatMapTitle = document.getElementById('seat-map-title');
+  const seatMapAvailability = document.getElementById('seat-map-availability');
+  const seatMapGrid = document.getElementById('seat-map');
   const bookableFlights = getBookableFlights(state.flights, state.aircraft, state.bookings);
   let editingBookingId = null;
+  let seatMapContext = null;
   const renderFlightOptions = booking => {
     const options = bookableFlights.map(flight => `<option value="${escapeHtml(flight.id)}">${escapeHtml(flight.number)}</option>`);
     const currentFlight = booking && state.flights.find(flight => flight.id === booking.flight);
@@ -1357,7 +1365,7 @@ function renderBookings() {
     const f = state.flights.find(x => x.id === b.flight);
     const isCharter = b.bookingType === 'Charter';
     return `<tr>
-      <td>${escapeHtml(b.passenger)}</td><td>${escapeHtml(f ? f.number : '-')}</td><td>${isCharter ? 'Whole aircraft' : escapeHtml(b.seat)}</td><td>${isCharter ? 'Charter' : escapeHtml(b.cls)}</td><td>${money(b.price)}</td>
+      <td>${escapeHtml(b.passenger)}</td><td>${escapeHtml(f ? f.number : '-')}</td><td>${isCharter ? 'Whole aircraft' : escapeHtml(getSeatDisplayLabel(b.seat))}</td><td>${isCharter ? 'Charter' : escapeHtml(b.cls)}</td><td>${money(b.price)}</td>
       <td class="actions"><button data-edit-booking="${escapeHtml(b.id)}">Edit</button><button data-del="${escapeHtml(b.id)}">Delete</button></td>
     </tr>`;
   }).join('');
@@ -1423,9 +1431,21 @@ function renderBookings() {
     bookingClassField.hidden = isCharter;
     bookingSeatField.hidden = isCharter;
     bookingSeatInput.disabled = isCharter;
-    bookingSeatInput.required = !isCharter;
-    if (isCharter) bookingSeatInput.value = '';
+    bookingSeatDisplay.disabled = isCharter;
+    bookingSeatDisplay.required = !isCharter;
     const bookingType = isCharter ? 'Charter' : 'Seat';
+    const context = `${flight?.id || ''}|${bookingClassSelect.value}|${bookingType}`;
+    if (seatMapContext && seatMapContext !== context) {
+      bookingSeatInput.value = '';
+      bookingSeatDisplay.value = '';
+    }
+    seatMapContext = context;
+    if (isCharter) {
+      bookingSeatInput.value = '';
+      bookingSeatDisplay.value = '';
+    } else {
+      bookingSeatDisplay.value = getSeatDisplayLabel(bookingSeatInput.value);
+    }
     const existing = state.bookings.find(item => item.id === editingBookingId);
     const keepsHistoricalPrice = existing &&
       existing.flight === flight?.id &&
@@ -1443,11 +1463,47 @@ function renderBookings() {
         : price == null
           ? 'No fare is configured for this cabin.'
           : `Calculated from the aircraft's ${bookingClassSelect.value} fare per seat.`;
+    const cabinSeats = Number(aircraft?.seatConfiguration?.[bookingClassSelect.value]?.seats || 0);
+    const canShowSeatMap = !isCharter && Boolean(flight && aircraft && cabinSeats > 0);
+    seatMapPanel.hidden = !canShowSeatMap;
+    if (canShowSeatMap) renderSeatMap(flight, aircraft, bookingClassSelect.value, cabinSeats);
+  };
+  const renderSeatMap = (flight, aircraft, cabinClass, seatCount) => {
+    const flightBookings = state.bookings.filter(booking => booking.flight === flight.id);
+    const seats = getSeatMapSeats(seatCount, cabinClass, aircraft.aircraftType, flightBookings, editingBookingId, bookingSeatInput.value);
+    const rows = new Map();
+    seats.forEach(seat => {
+      if (!rows.has(seat.row)) rows.set(seat.row, []);
+      rows.get(seat.row).push(seat);
+    });
+    const aisleLetter = aircraft.aircraftType === 'Private' ? 'C' : 'D';
+    seatMapTitle.textContent = `${cabinClass} cabin · ${seatCount} seats`;
+    seatMapAvailability.textContent = `${seats.filter(seat => !seat.occupied).length} available · ${seats.filter(seat => seat.occupied).length} booked`;
+    seatMapGrid.innerHTML = [...rows.entries()].map(([row, rowSeats]) => `
+      <div class="seat-map-row">
+        <span class="seat-map-row-number">${row}</span>
+        ${rowSeats.map(seat => {
+          const stateName = seat.occupied ? 'occupied' : seat.selected ? 'selected' : 'available';
+          const aisleClass = seat.letter === aisleLetter ? ' aisle' : '';
+          return `<button type="button" class="seat-map-seat ${stateName}${aisleClass}" data-seat-id="${escapeHtml(seat.id)}" aria-label="Seat ${escapeHtml(seat.label)}, ${stateName}" aria-pressed="${seat.selected}" title="${escapeHtml(cabinClass)} ${escapeHtml(seat.label)} · ${stateName}" ${seat.occupied ? 'disabled' : ''}>${escapeHtml(seat.label)}</button>`;
+        }).join('')}
+      </div>`).join('');
+  };
+  seatMapGrid.onclick = event => {
+    const seatButton = event.target.closest('button[data-seat-id]');
+    if (!seatButton || seatButton.disabled) return;
+    bookingSeatInput.value = seatButton.dataset.seatId;
+    bookingSeatDisplay.value = getSeatDisplayLabel(seatButton.dataset.seatId);
+    const flight = state.flights.find(item => item.id === flightSel.value);
+    const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
+    const seatCount = Number(aircraft?.seatConfiguration?.[bookingClassSelect.value]?.seats || 0);
+    if (flight && aircraft && seatCount) renderSeatMap(flight, aircraft, bookingClassSelect.value, seatCount);
   };
   const openBookingEditor = bookingId => {
     const booking = bookingId ? state.bookings.find(item => item.id === bookingId) : null;
     if (bookingId && !booking) return;
     editingBookingId = booking?.id || null;
+    seatMapContext = null;
     form.reset();
     renderFlightOptions(booking);
     dialogTitle.textContent = booking ? `Edit booking for ${booking.passenger}` : 'Add Booking';
@@ -1457,7 +1513,8 @@ function renderBookings() {
       form.elements.passenger.value = booking.passenger;
       flightSel.value = booking.flight;
       bookingTypeSelect.value = booking.bookingType || 'Seat';
-      bookingSeatInput.value = booking.bookingType === 'Charter' ? '' : booking.seat;
+      bookingSeatInput.value = booking.bookingType === 'Charter' ? '' : String(booking.seat || '').trim().toUpperCase();
+      bookingSeatDisplay.value = booking.bookingType === 'Charter' ? '' : getSeatDisplayLabel(bookingSeatInput.value);
       bookingClassSelect.value = booking.cls;
     }
     updateBookingFields();

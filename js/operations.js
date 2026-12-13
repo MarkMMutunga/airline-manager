@@ -191,6 +191,63 @@
     return Number(cabin?.seats) > 0 && Number.isFinite(price) && price > 0 ? price : null;
   }
 
+  function getSeatDisplayLabel(seatId) {
+    const value = String(seatId ?? '').trim().toUpperCase();
+    const generatedSeat = /^[EBFP]-(\d+[A-F])$/.exec(value);
+    return generatedSeat ? generatedSeat[1] : value;
+  }
+
+  function getSeatMapSeats(seatCount, cabinClass, aircraftType, bookings = [], excludeBookingId = null, selectedSeatId = '') {
+    if (!Number.isInteger(seatCount) || seatCount < 1) return [];
+    const selectedSeat = String(selectedSeatId ?? '').trim().toUpperCase();
+    const seatCodes = { Economy: 'E', Business: 'B', First: 'F', Private: 'P' };
+    const prefix = seatCodes[cabinClass];
+    if (!prefix) return [];
+    const letters = aircraftType === 'Private'
+      ? ['A', 'C']
+      : cabinClass === 'Economy'
+        ? ['A', 'B', 'C', 'D', 'E', 'F']
+        : ['A', 'C', 'D', 'F'];
+    const seats = [];
+    for (let row = 1; seats.length < seatCount; row += 1) {
+      for (const letter of letters) {
+        if (seats.length >= seatCount) break;
+        const label = `${row}${letter}`;
+        seats.push({
+          id: `${prefix}-${label}`,
+          label,
+          row,
+          letter,
+          occupied: false,
+          selected: false,
+          bookingId: null
+        });
+      }
+    }
+
+    const cabinBookings = bookings.filter(booking =>
+      booking.cls === cabinClass && booking.bookingType !== 'Charter'
+    );
+    cabinBookings.forEach(booking => {
+      const bookingSeat = String(booking.seat ?? '').trim().toUpperCase();
+      let seat = seats.find(item =>
+        item.id.toUpperCase() === bookingSeat || item.label.toUpperCase() === getSeatDisplayLabel(bookingSeat)
+      );
+      if (!seat) seat = seats.find(item => !item.bookingId);
+      if (!seat) return;
+      seat.id = bookingSeat;
+      seat.label = getSeatDisplayLabel(bookingSeat);
+      seat.bookingId = booking.id;
+      seat.occupied = booking.id !== excludeBookingId;
+      seat.selected = booking.id === excludeBookingId && bookingSeat === selectedSeat;
+    });
+
+    seats.forEach(seat => {
+      if (seat.id.toUpperCase() === selectedSeat) seat.selected = true;
+    });
+    return seats.map(({ bookingId, ...seat }) => seat);
+  }
+
   function getCrewAssignmentError(crew, flightId) {
     return crew?.status === 'Off Duty' && flightId ? 'Off Duty crew members cannot be assigned to flights.' : null;
   }
@@ -325,6 +382,8 @@
     completeAircraftService,
     getBookableFlights,
     getConfiguredBookingPrice,
+    getSeatDisplayLabel,
+    getSeatMapSeats,
     getCrewAssignmentError,
     getRouteAnalytics,
     findSeatConflict,

@@ -16,7 +16,7 @@ The application provides an operational view of a small airline demo environment
 - **Crew management**: Editable crew profiles, flight assignment/reassignment with overlap conflict protection, and duty-hour review indicators.
 - **Aircraft management**: Configure commercial or private aircraft, allocate seats by cabin, set per-seat fares, and track private whole-aircraft charter prices. Update fleet status, complete maintenance directly from the aircraft table, and track service intervals separately from lifetime flight hours.
 - **Route analytics**: Editable routes that preserve linked flights, plus status-aware flight counts, bookings, revenue, load factor, and fare-configuration-based revenue forecasts.
-- **Booking controls**: Editable bookings with calculated, read-only fares; per-flight and per-cabin inventory limits; unique seat assignments; private seat sales or exclusive whole-aircraft charters; and cabin revenue/load summaries.
+- **Booking controls**: Editable bookings with calculated, read-only fares; an interactive cabin seat map with per-flight seat availability; per-flight and per-cabin inventory limits; private seat sales or exclusive whole-aircraft charters; and cabin revenue/load summaries.
 - **Authentication (optional)**: Supabase email sign-in, account creation, session restoration, and sign-out.
 - **Cloud sync (optional)**: User-scoped Supabase persistence after schema installation, with localStorage fallback.
 - **Exports**: Complete JSON backup, Flights CSV, and Bookings CSV.
@@ -29,6 +29,8 @@ Commercial aircraft store seat counts and fixed per-seat fares for Economy, Busi
 Private aircraft use a single Private cabin with a per-seat fare and can also be booked as an exclusive whole-aircraft charter at the configured charter price. A charter cannot share a flight with seat bookings, and seat sales are unavailable once a charter is booked. This is a practical demo model: commercial fares are commonly route-, date-, and demand-sensitive ([IATA retailing](https://www.iata.org/en/programs/airline-distribution/retailing/)), while actual private charter pricing is typically itinerary- and operation-specific ([Air Charter Service](https://www.aircharterservice.com/about-us/news-features/blog/how-much-does-it-cost-to-charter-a-private-jet)).
 
 Existing aircraft without cabin data are migrated locally using a default 75/20/5 commercial seat split and demo fares; a private aircraft gets one Private cabin and default seat/charter prices. Existing booking prices remain stored as historical snapshots.
+
+Seat bookings use an interactive 2D cabin map sized to the selected aircraft's configured cabin inventory. Occupied seats are shown as unavailable, and selecting a seat fills the booking form; aircraft-specific 3D layouts are not included because the demo does not store detailed seat coordinates or model assets.
 
 ## Technology Stack
 
