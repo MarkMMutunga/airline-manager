@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { escapeHtml } = require('../js/operations');
 
 function flightWindow(flight, routes) {
   const route = routes.find(item => item.id === flight.route);
@@ -32,4 +33,9 @@ test('caps route load factor at 100 percent', () => {
   assert.equal(loadFactor(80, 60), 100);
   assert.equal(loadFactor(3, 10), 30);
   assert.equal(loadFactor(3, 0), 0);
+});
+
+test('escapes every HTML-sensitive character in stored user content', () => {
+  assert.equal(escapeHtml(`<img src=x onerror="alert('x')">&`), '&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt;&amp;');
+  assert.equal(escapeHtml(null), '');
 });

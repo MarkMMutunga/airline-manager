@@ -1,5 +1,6 @@
 const STORAGE_KEY = 'airline-ops-data-v2';
 const THEME_KEY = 'airline-ops-theme';
+const { escapeHtml } = window.SkylineOperations;
 const supabaseClient = window.supabase && window.SKYLINE_SUPABASE_CONFIG
   ? window.supabase.createClient(window.SKYLINE_SUPABASE_CONFIG.url, window.SKYLINE_SUPABASE_CONFIG.publishableKey)
   : null;
@@ -223,7 +224,7 @@ function renderNotifications() {
   const notifications = getNotifications();
   count.textContent = notifications.length;
   count.hidden = notifications.length === 0;
-  list.innerHTML = notifications.length ? notifications.map(notification => `<article class="notification-item ${notification.severity}"><div><strong>${notification.title}</strong><span>${notification.detail}</span></div>${notification.flightId ? `<button class="notification-link" data-notification-flight="${notification.flightId}">View flight</button>` : ''}</article>`).join('') : '<div class="notification-empty">All operations are clear.</div>';
+  list.innerHTML = notifications.length ? notifications.map(notification => `<article class="notification-item ${escapeHtml(notification.severity)}"><div><strong>${escapeHtml(notification.title)}</strong><span>${escapeHtml(notification.detail)}</span></div>${notification.flightId ? `<button class="notification-link" data-notification-flight="${escapeHtml(notification.flightId)}">View flight</button>` : ''}</article>`).join('') : '<div class="notification-empty">All operations are clear.</div>';
   list.querySelectorAll('[data-notification-flight]').forEach(button => button.onclick = () => {
     document.getElementById('notification-dialog').close();
     showFlightDetails(button.dataset.notificationFlight);
@@ -241,7 +242,7 @@ function renderDashboard() {
   const ontime = state.flights.length ? Math.round((1 - delayed / state.flights.length) * 100) : 100;
   document.getElementById('kpi-ontime').textContent = ontime + '%';
   const ul = document.getElementById('activity');
-  ul.innerHTML = state.activity.map(a => `<li>${a.time} — ${a.text}</li>`).join('') || '<li>No activity yet</li>';
+  ul.innerHTML = state.activity.map(a => `<li>${escapeHtml(a.time)} — ${escapeHtml(a.text)}</li>`).join('') || '<li>No activity yet</li>';
   renderRevenueAnalytics();
   renderAirspace();
   renderTrafficMap();
@@ -276,7 +277,7 @@ async function addLiveAirspace(map) {
       (data.states || []).filter(stateItem => Number.isFinite(stateItem[5]) && Number.isFinite(stateItem[6])).slice(0, 300).forEach(stateItem => {
         const callsign = (stateItem[1] || 'Unknown').trim();
         const marker = L.marker([stateItem[6], stateItem[5]], { icon: L.divIcon({ className: 'live-aircraft-marker', html: '<span>✈</span>', iconSize: [18, 18], iconAnchor: [9, 9] }) });
-        marker.bindTooltip(`${callsign} · Live OpenSky`);
+        marker.bindTooltip(`${escapeHtml(callsign)} · Live OpenSky`);
         liveLayer.addLayer(marker);
       });
     };
@@ -387,7 +388,7 @@ function renderTrafficMap() {
     const destination = cityCoordinates[route.dest.toLowerCase()];
     const color = colors[flight.status] || '#38bdf8';
     const routeLine = L.polyline([origin, destination], { color, weight: 3, opacity: 0.75, dashArray: flight.status === 'Scheduled' ? '6 8' : null }).addTo(map);
-    routeLine.bindTooltip(`${flight.number}: ${route.origin} to ${route.dest}<br>${flight.status}`);
+    routeLine.bindTooltip(`${escapeHtml(flight.number)}: ${escapeHtml(route.origin)} to ${escapeHtml(route.dest)}<br>${escapeHtml(flight.status)}`);
     routeLine.on('click', () => showFlightDetails(flight.id));
     bounds.push(origin, destination);
     [[route.origin, origin], [route.dest, destination]].forEach(([city, coordinates]) => {
@@ -397,7 +398,7 @@ function renderTrafficMap() {
     });
     const progress = flightProgress(flight, route);
     const planePosition = [origin[0] + (destination[0] - origin[0]) * progress, origin[1] + (destination[1] - origin[1]) * progress];
-    const plane = L.marker(planePosition, { icon: L.divIcon({ className: `plane-marker ${flight.status.toLowerCase()}`, html: '<span>✈</span>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map).bindTooltip(`${flight.number} · ${flight.status}`);
+    const plane = L.marker(planePosition, { icon: L.divIcon({ className: `plane-marker ${escapeHtml(flight.status.toLowerCase())}`, html: '<span>✈</span>', iconSize: [28, 28], iconAnchor: [14, 14] }) }).addTo(map).bindTooltip(`${escapeHtml(flight.number)} · ${escapeHtml(flight.status)}`);
     plane.on('click', () => showFlightDetails(flight.id));
     movingPlanes.push({ plane, flight, route, origin, destination });
   });
@@ -455,10 +456,10 @@ async function renderWeather() {
   }));
   if (!weatherGrid.isConnected) return;
   const riskResults = results.filter(result => result.current && (result.current.wind_speed_10m >= 25 || result.current.weather_code >= 45));
-  weatherAlerts.innerHTML = riskResults.map(result => `<div class="weather-alert"><strong>Weather alert</strong><span>${result.city}: ${weatherLabel(result.current.weather_code)} with ${Math.round(result.current.wind_speed_10m)} mph winds may affect operations.</span></div>`).join('');
+  weatherAlerts.innerHTML = riskResults.map(result => `<div class="weather-alert"><strong>Weather alert</strong><span>${escapeHtml(result.city)}: ${weatherLabel(result.current.weather_code)} with ${Math.round(result.current.wind_speed_10m)} mph winds may affect operations.</span></div>`).join('');
   weatherGrid.innerHTML = results.map(result => result.error
-    ? `<article class="weather-card"><strong>${result.city}</strong><span>Weather unavailable</span></article>`
-    : `<article class="weather-card ${result.current.wind_speed_10m >= 25 || result.current.weather_code >= 45 ? 'weather-risk' : ''}"><div class="weather-card-top"><strong>${result.city}</strong><span>${weatherLabel(result.current.weather_code)}</span></div><b>${Math.round(result.current.temperature_2m)}°F</b><span>Wind ${Math.round(result.current.wind_speed_10m)} mph</span></article>`
+    ? `<article class="weather-card"><strong>${escapeHtml(result.city)}</strong><span>Weather unavailable</span></article>`
+    : `<article class="weather-card ${result.current.wind_speed_10m >= 25 || result.current.weather_code >= 45 ? 'weather-risk' : ''}"><div class="weather-card-top"><strong>${escapeHtml(result.city)}</strong><span>${weatherLabel(result.current.weather_code)}</span></div><b>${Math.round(result.current.temperature_2m)}°F</b><span>Wind ${Math.round(result.current.wind_speed_10m)} mph</span></article>`
   ).join('');
 }
 
@@ -470,15 +471,15 @@ function showFlightDetails(flightId) {
   const bookingCount = state.bookings.filter(item => item.flight === flight.id).length;
   document.getElementById('detail-flight-number').textContent = flight.number;
   document.getElementById('flight-detail-content').innerHTML = `
-    <div class="detail-status"><span class="status ${flight.status}">${flight.status}</span><span>${bookingCount} booking${bookingCount === 1 ? '' : 's'}</span></div>
-    <div class="detail-route"><strong>${route ? route.origin : 'Unknown'}</strong><span>→</span><strong>${route ? route.dest : 'Unknown'}</strong></div>
+    <div class="detail-status"><span class="status ${escapeHtml(flight.status)}">${escapeHtml(flight.status)}</span><span>${bookingCount} booking${bookingCount === 1 ? '' : 's'}</span></div>
+    <div class="detail-route"><strong>${escapeHtml(route ? route.origin : 'Unknown')}</strong><span>→</span><strong>${escapeHtml(route ? route.dest : 'Unknown')}</strong></div>
     <dl class="detail-grid">
-      <div><dt>Departure</dt><dd>${new Date(flight.departure).toLocaleString()}</dd></div>
-      <div><dt>Progress</dt><dd>${flightProgressLabel(flight, route)}</dd></div>
-      <div><dt>Aircraft</dt><dd>${aircraft ? `${aircraft.tail} · ${aircraft.model}` : 'Unassigned'}</dd></div>
-      <div><dt>Capacity</dt><dd>${aircraft ? `${aircraft.capacity} seats` : 'Not available'}</dd></div>
-      <div><dt>Distance</dt><dd>${route ? `${Number(route.distance).toLocaleString()} km` : 'Not available'}</dd></div>
-      <div><dt>Estimated arrival</dt><dd>${flightEta(flight, route)}</dd></div>
+      <div><dt>Departure</dt><dd>${escapeHtml(new Date(flight.departure).toLocaleString())}</dd></div>
+      <div><dt>Progress</dt><dd>${escapeHtml(flightProgressLabel(flight, route))}</dd></div>
+      <div><dt>Aircraft</dt><dd>${escapeHtml(aircraft ? `${aircraft.tail} · ${aircraft.model}` : 'Unassigned')}</dd></div>
+      <div><dt>Capacity</dt><dd>${escapeHtml(aircraft ? `${aircraft.capacity} seats` : 'Not available')}</dd></div>
+      <div><dt>Distance</dt><dd>${escapeHtml(route ? `${Number(route.distance).toLocaleString()} km` : 'Not available')}</dd></div>
+      <div><dt>Estimated arrival</dt><dd>${escapeHtml(flightEta(flight, route))}</dd></div>
     </dl>`;
   document.getElementById('flight-detail-dialog').showModal();
 }
@@ -536,12 +537,12 @@ function renderFlights() {
     const route = state.routes.find(r => r.id === f.route);
     const ac = state.aircraft.find(a => a.id === f.aircraft);
     return `<tr>
-      <td><button class="flight-link" data-flight-detail="${f.id}">${f.number}</button></td>
-      <td>${route ? route.origin + ' → ' + route.dest : '-'}</td>
-      <td>${ac ? ac.tail : '-'}</td>
-      <td>${new Date(f.departure).toLocaleString()}</td>
-      <td><span class="status ${f.status}">${f.status}</span></td>
-      <td class="actions"><button data-del-flight="${f.id}">Delete</button></td>
+      <td><button class="flight-link" data-flight-detail="${escapeHtml(f.id)}">${escapeHtml(f.number)}</button></td>
+      <td>${escapeHtml(route ? route.origin + ' → ' + route.dest : '-')}</td>
+      <td>${escapeHtml(ac ? ac.tail : '-')}</td>
+      <td>${escapeHtml(new Date(f.departure).toLocaleString())}</td>
+      <td><span class="status ${escapeHtml(f.status)}">${escapeHtml(f.status)}</span></td>
+      <td class="actions"><button data-del-flight="${escapeHtml(f.id)}">Delete</button></td>
     </tr>`;
     }).join('') || '<tr><td class="empty-table" colspan="6">No flights match these filters.</td></tr>';
     body.querySelectorAll('[data-flight-detail]').forEach(button => button.onclick = () => showFlightDetails(button.dataset.flightDetail));
@@ -551,9 +552,9 @@ function renderFlights() {
   statusFilter.onchange = renderRows;
   renderRows();
   const routeSel = document.getElementById('flight-route');
-  routeSel.innerHTML = state.routes.map(r => `<option value="${r.id}">${r.code} ${r.origin}→${r.dest}</option>`).join('');
+  routeSel.innerHTML = state.routes.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.code)} ${escapeHtml(r.origin)}→${escapeHtml(r.dest)}</option>`).join('');
   const acSel = document.getElementById('flight-aircraft');
-  acSel.innerHTML = state.aircraft.map(a => `<option value="${a.id}">${a.tail} ${a.model}</option>`).join('');
+  acSel.innerHTML = state.aircraft.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.tail)} ${escapeHtml(a.model)}</option>`).join('');
 
   document.getElementById('add-flight').onclick = () => document.getElementById('flight-dialog').showModal();
   const form = document.getElementById('flight-form');
@@ -605,10 +606,10 @@ function renderAircraft() {
   body.innerHTML = state.aircraft.map(a => {
     const metrics = aircraftMetrics(a);
     return `<tr>
-    <td>${a.tail}</td><td>${a.model}</td><td>${a.capacity}</td>
-    <td><span class="status ${a.status}">${a.status}</span></td><td>${Number(a.hours).toLocaleString()}</td>
+    <td>${escapeHtml(a.tail)}</td><td>${escapeHtml(a.model)}</td><td>${escapeHtml(a.capacity)}</td>
+    <td><span class="status ${escapeHtml(a.status)}">${escapeHtml(a.status)}</span></td><td>${Number(a.hours).toLocaleString()}</td>
     <td><div class="utilization"><div class="utilization-label"><span>${metrics.utilization}%</span><small>${metrics.assignedFlights} flight${metrics.assignedFlights === 1 ? '' : 's'}</small></div><i class="utilization-track"><b style="width: ${metrics.utilization}%"></b></i>${metrics.serviceDue ? '<em class="maintenance-note">Service attention</em>' : ''}</div></td>
-    <td class="actions"><button data-del="${a.id}">Delete</button></td>
+    <td class="actions"><button data-del="${escapeHtml(a.id)}">Delete</button></td>
   </tr>`;
   }).join('');
   body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.aircraft = state.aircraft.filter(x => x.id !== b.dataset.del); saveData(); renderAircraft(); });
@@ -627,11 +628,11 @@ function renderAircraft() {
 function renderCrew() {
   const body = document.getElementById('crew-body');
   body.innerHTML = state.crew.map(c => `<tr>
-    <td>${c.name}</td><td>${c.role}</td>
-    <td><span class="status ${c.status.replace(' ', '')}">${c.status}</span></td>
+    <td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.role)}</td>
+    <td><span class="status ${escapeHtml(c.status.replace(' ', ''))}">${escapeHtml(c.status)}</span></td>
     <td>${Number(c.hours).toLocaleString()}</td>
-    <td>${c.flight ? (state.flights.find(flight => flight.id === c.flight)?.number || 'Unknown flight') : '<span class="unassigned">Unassigned</span>'}</td>
-    <td class="actions"><button data-assign="${c.id}">Assign</button><button data-del="${c.id}">Delete</button></td>
+    <td>${c.flight ? escapeHtml(state.flights.find(flight => flight.id === c.flight)?.number || 'Unknown flight') : '<span class="unassigned">Unassigned</span>'}</td>
+    <td class="actions"><button data-assign="${escapeHtml(c.id)}">Assign</button><button data-del="${escapeHtml(c.id)}">Delete</button></td>
   </tr>`).join('');
   body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.crew = state.crew.filter(x => x.id !== b.dataset.del); saveData(); renderCrew(); });
   body.querySelectorAll('[data-assign]').forEach(button => button.onclick = () => openCrewAssignment(button.dataset.assign));
@@ -706,8 +707,8 @@ function findAircraftConflict(aircraftId, routeId, departure) {
 function openCrewAssignment(crewId) {
   const crewSelect = document.getElementById('assignment-crew');
   const flightSelect = document.getElementById('assignment-flight');
-  crewSelect.innerHTML = state.crew.map(crew => `<option value="${crew.id}" ${crew.id === crewId ? 'selected' : ''}>${crew.name} · ${crew.role}</option>`).join('');
-  flightSelect.innerHTML = '<option value="">Unassigned</option>' + state.flights.filter(flight => flight.status !== 'Cancelled').map(flight => `<option value="${flight.id}">${flight.number} · ${flight.status}</option>`).join('');
+  crewSelect.innerHTML = state.crew.map(crew => `<option value="${escapeHtml(crew.id)}" ${crew.id === crewId ? 'selected' : ''}>${escapeHtml(crew.name)} · ${escapeHtml(crew.role)}</option>`).join('');
+  flightSelect.innerHTML = '<option value="">Unassigned</option>' + state.flights.filter(flight => flight.status !== 'Cancelled').map(flight => `<option value="${escapeHtml(flight.id)}">${escapeHtml(flight.number)} · ${escapeHtml(flight.status)}</option>`).join('');
   const crew = state.crew.find(item => item.id === crewId);
   flightSelect.value = crew?.flight || '';
   const assignmentNote = document.getElementById('assignment-note');
@@ -729,9 +730,9 @@ function renderRoutes() {
     const averageFare = routeBookings.length ? routeRevenue / routeBookings.length : 0;
     const fullFlightForecast = averageFare * availableSeats;
     return `<tr>
-    <td><strong class="route-code">${r.code}</strong></td><td>${r.origin}</td><td>${r.dest}</td><td>${Number(r.distance).toLocaleString()}</td>
+    <td><strong class="route-code">${escapeHtml(r.code)}</strong></td><td>${escapeHtml(r.origin)}</td><td>${escapeHtml(r.dest)}</td><td>${Number(r.distance).toLocaleString()}</td>
     <td><span class="route-metric">${routeFlights.length}</span></td><td><span class="route-metric">${routeBookings.length}</span></td><td><span class="route-load">${loadFactor}%</span></td><td><span class="route-revenue">${money(routeRevenue)}</span></td><td><span class="route-forecast">${fullFlightForecast ? money(Math.round(fullFlightForecast)) : '—'}</span></td>
-    <td class="actions"><button data-del="${r.id}">Delete</button></td>
+    <td class="actions"><button data-del="${escapeHtml(r.id)}">Delete</button></td>
   </tr>`;
   }).join('');
   body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.routes = state.routes.filter(x => x.id !== b.dataset.del); saveData(); renderRoutes(); });
@@ -753,8 +754,8 @@ function renderBookings() {
   body.innerHTML = state.bookings.map(b => {
     const f = state.flights.find(x => x.id === b.flight);
     return `<tr>
-      <td>${b.passenger}</td><td>${f ? f.number : '-'}</td><td>${b.seat}</td><td>${b.cls}</td><td>${money(b.price)}</td>
-      <td class="actions"><button data-del="${b.id}">Delete</button></td>
+      <td>${escapeHtml(b.passenger)}</td><td>${escapeHtml(f ? f.number : '-')}</td><td>${escapeHtml(b.seat)}</td><td>${escapeHtml(b.cls)}</td><td>${money(b.price)}</td>
+      <td class="actions"><button data-del="${escapeHtml(b.id)}">Delete</button></td>
     </tr>`;
   }).join('');
   capacitySummary.innerHTML = state.flights.filter(flight => flight.status !== 'Cancelled').map(flight => {
@@ -762,11 +763,11 @@ function renderBookings() {
     const booked = state.bookings.filter(booking => booking.flight === flight.id).length;
     const capacity = aircraft?.capacity || 0;
     const loadFactor = capacity ? Math.min(100, Math.round((booked / capacity) * 100)) : 0;
-    return `<div class="booking-capacity-card"><div><strong>${flight.number}</strong><span>${booked} / ${capacity || '—'} seats</span></div><i><b style="width: ${loadFactor}%"></b></i><small>${loadFactor}% load</small></div>`;
+    return `<div class="booking-capacity-card"><div><strong>${escapeHtml(flight.number)}</strong><span>${booked} / ${capacity || '—'} seats</span></div><i><b style="width: ${loadFactor}%"></b></i><small>${loadFactor}% load</small></div>`;
   }).join('') || '<div class="booking-capacity-empty">No active flights available.</div>';
   body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.bookings = state.bookings.filter(x => x.id !== b.dataset.del); saveData(); renderBookings(); });
   const flightSel = document.getElementById('booking-flight');
-  flightSel.innerHTML = state.flights.filter(f => f.status !== 'Cancelled').map(f => `<option value="${f.id}">${f.number}</option>`).join('') || '<option value="">No available flights</option>';
+  flightSel.innerHTML = state.flights.filter(f => f.status !== 'Cancelled').map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.number)}</option>`).join('') || '<option value="">No available flights</option>';
   const capacityNote = document.getElementById('booking-capacity-note');
   const updateCapacityNote = () => {
     const flight = state.flights.find(item => item.id === flightSel.value);
