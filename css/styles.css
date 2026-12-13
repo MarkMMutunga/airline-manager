@@ -58,6 +58,7 @@ main { padding: 20px; max-width: 1200px; margin: 0 auto; }
 .weather-loading { padding: 0 18px 18px; color: #94a3b8; font-size: 13px; }
 .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 button#add-flight, button#add-aircraft, button#add-crew, button#add-route, button#add-booking { background: #0ea5e9; color: #fff; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+button#add-flight:disabled, button#add-booking:disabled, .dialog-actions button:disabled { cursor: not-allowed; opacity: .5; }
 table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 10px; overflow: hidden; }
 th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155; font-size: 14px; }
 th { background: #0f172a; color: #94a3b8; }

@@ -12,11 +12,11 @@ The application provides an operational view of a small airline demo environment
 - **Interactive world map**: Airports, routes, and in-progress flight visualization based on departure time and route distance.
 - **Live airspace context**: OpenSky airspace count and sampled aircraft markers, with graceful fallback when the public endpoint is unavailable.
 - **Airport weather**: Current weather from Open-Meteo and operational weather alerts.
-- **Flight management**: Clickable flight details, status filtering, search, estimated arrival, progress, aircraft availability checks, and overlapping schedule validation.
+- **Flight management**: Clickable flight details, status filtering, search, estimated arrival, progress, active-aircraft availability checks, and overlapping schedule validation.
 - **Crew management**: Flight assignment/reassignment with overlap conflict protection and duty-hour review indicators.
 - **Aircraft management**: Utilization and maintenance attention indicators.
 - **Route analytics**: Flights, bookings, revenue, load factor, and full-flight revenue forecast by route.
-- **Booking controls**: Cabin-class revenue analytics, load-factor summaries, and overbooking protection.
+- **Booking controls**: Cabin-class revenue analytics, load-factor summaries, overbooking protection, and guards against flights without an aircraft or available capacity.
 - **Authentication (optional)**: Supabase email sign-in, account creation, session restoration, and sign-out.
 - **Cloud sync (optional)**: User-scoped Supabase persistence after schema installation, with localStorage fallback.
 - **Exports**: Complete JSON backup, Flights CSV, and Bookings CSV.

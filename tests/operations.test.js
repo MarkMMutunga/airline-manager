@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync } = require('../js/operations');
+const { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync, getSchedulableAircraft, getBookableFlights, isCancelSubmission } = require('../js/operations');
 
 function flightWindow(flight, routes) {
   const route = routes.find(item => item.id === flight.route);
@@ -73,4 +73,28 @@ test('cloud sync plans deletions as well as upserts', () => {
     { id: 'new', text: 'new', user_id: 'user-1' }
   ]);
   assert.deepEqual(plan.staleIds, ['deleted']);
+});
+
+test('only active aircraft can be assigned to new flights', () => {
+  const aircraft = [{ id: 'a1', status: 'Active' }, { id: 'a2', status: 'Maintenance' }];
+  assert.deepEqual(getSchedulableAircraft(aircraft), [aircraft[0]]);
+  assert.deepEqual(getSchedulableAircraft([]), []);
+});
+
+test('booking options require a non-cancelled flight with positive aircraft capacity', () => {
+  const flights = [
+    { id: 'f1', aircraft: 'a1', status: 'Scheduled' },
+    { id: 'f2', aircraft: 'a2', status: 'Scheduled' },
+    { id: 'f3', aircraft: 'a1', status: 'Cancelled' },
+    { id: 'f4', aircraft: 'missing', status: 'Scheduled' }
+  ];
+  const aircraft = [{ id: 'a1', capacity: 100 }, { id: 'a2', capacity: 0 }];
+  assert.deepEqual(getBookableFlights(flights, aircraft), [flights[0]]);
+  assert.deepEqual(getBookableFlights(flights, []), []);
+});
+
+test('dialog cancel submissions are distinguishable from saves', () => {
+  assert.equal(isCancelSubmission({ submitter: { value: 'cancel' } }), true);
+  assert.equal(isCancelSubmission({ submitter: { value: 'default' } }), false);
+  assert.equal(isCancelSubmission({}), false);
 });

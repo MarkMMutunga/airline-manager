@@ -184,13 +184,13 @@
       <form id="flight-form" method="dialog">
         <h3>Add Flight</h3>
         <label>Flight #<input name="number" required></label>
-        <label>Route<select name="route" id="flight-route"></select></label>
-        <label>Aircraft<select name="aircraft" id="flight-aircraft"></select></label>
+        <label>Route<select name="route" id="flight-route" required></select></label>
+        <label>Aircraft<select name="aircraft" id="flight-aircraft" required></select></label>
         <label>Departure<input name="departure" type="datetime-local" required></label>
         <label>Status<select name="status"><option>Scheduled</option><option>Boarding</option><option>Departed</option><option>Delayed</option><option>Cancelled</option></select></label>
         <p id="flight-validation-note" class="flight-validation-note" aria-live="polite"></p>
         <div class="dialog-actions">
-          <button value="cancel">Cancel</button>
+          <button value="cancel" formnovalidate>Cancel</button>
           <button value="default">Save</button>
         </div>
       </form>
@@ -213,11 +213,11 @@
         <h3>Add Aircraft</h3>
         <label>Tail #<input name="tail" required></label>
         <label>Model<input name="model" required></label>
-        <label>Capacity<input name="capacity" type="number" required></label>
+        <label>Capacity<input name="capacity" type="number" min="1" required></label>
         <label>Status<select name="status"><option>Active</option><option>Maintenance</option><option>Grounded</option></select></label>
-        <label>Flight Hours<input name="hours" type="number" value="0"></label>
+        <label>Flight Hours<input name="hours" type="number" min="0" value="0"></label>
         <div class="dialog-actions">
-          <button value="cancel">Cancel</button>
+          <button value="cancel" formnovalidate>Cancel</button>
           <button value="default">Save</button>
         </div>
       </form>
@@ -241,9 +241,9 @@
         <label>Name<input name="name" required></label>
         <label>Role<select name="role"><option>Pilot</option><option>Co-Pilot</option><option>Flight Attendant</option><option>Engineer</option></select></label>
         <label>Status<select name="status"><option>Available</option><option>On Duty</option><option>Off Duty</option></select></label>
-        <label>Flight Hours<input name="hours" type="number" value="0"></label>
+        <label>Flight Hours<input name="hours" type="number" min="0" value="0"></label>
         <div class="dialog-actions">
-          <button value="cancel">Cancel</button>
+          <button value="cancel" formnovalidate>Cancel</button>
           <button value="default">Save</button>
         </div>
       </form>
@@ -255,7 +255,7 @@
         <label>Flight<select name="flight" id="assignment-flight"><option value="">Unassigned</option></select></label>
         <p id="assignment-note" class="assignment-note" aria-live="polite"></p>
         <div class="dialog-actions">
-          <button value="cancel">Cancel</button>
+          <button value="cancel" formnovalidate>Cancel</button>
           <button value="default">Save Assignment</button>
         </div>
       </form>
@@ -279,9 +279,9 @@
         <label>Code<input name="code" required></label>
         <label>Origin<input name="origin" required></label>
         <label>Destination<input name="dest" required></label>
-        <label>Distance (km)<input name="distance" type="number" required></label>
+        <label>Distance (km)<input name="distance" type="number" min="1" required></label>
         <div class="dialog-actions">
-          <button value="cancel">Cancel</button>
+          <button value="cancel" formnovalidate>Cancel</button>
           <button value="default">Save</button>
         </div>
       </form>
@@ -304,13 +304,13 @@
       <form id="booking-form" method="dialog">
         <h3>Add Booking</h3>
         <label>Passenger<input name="passenger" required></label>
-        <label>Flight<select name="flight" id="booking-flight"></select></label>
+        <label>Flight<select name="flight" id="booking-flight" required></select></label>
         <p id="booking-capacity-note" class="booking-capacity-note" aria-live="polite"></p>
         <label>Seat<input name="seat" required></label>
         <label>Class<select name="cls"><option>Economy</option><option>Business</option><option>First</option></select></label>
-        <label>Price<input name="price" type="number" required></label>
+        <label>Price<input name="price" type="number" min="0" required></label>
         <div class="dialog-actions">
-          <button value="cancel">Cancel</button>
+          <button value="cancel" formnovalidate>Cancel</button>
           <button value="default">Save</button>
         </div>
       </form>

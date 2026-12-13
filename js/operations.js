@@ -43,7 +43,20 @@
     };
   }
 
-  const operations = { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync };
+  function getSchedulableAircraft(aircraft) {
+    return aircraft.filter(item => item.status === 'Active');
+  }
+
+  function getBookableFlights(flights, aircraft) {
+    const capacityByAircraft = new Map(aircraft.map(item => [item.id, Number(item.capacity)]));
+    return flights.filter(flight => flight.status !== 'Cancelled' && capacityByAircraft.get(flight.aircraft) > 0);
+  }
+
+  function isCancelSubmission(event) {
+    return event.submitter?.value === 'cancel';
+  }
+
+  const operations = { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync, getSchedulableAircraft, getBookableFlights, isCancelSubmission };
   if (typeof module !== 'undefined' && module.exports) module.exports = operations;
   root.SkylineOperations = operations;
 })(typeof window === 'undefined' ? globalThis : window);

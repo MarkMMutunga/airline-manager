@@ -1,7 +1,7 @@
 const STORAGE_KEY = 'airline-ops-data-v2';
 const THEME_KEY = 'airline-ops-theme';
 const OWNER_KEY = 'airline-ops-owner';
-const { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync } = window.SkylineOperations;
+const { escapeHtml, removeFlight, removeAircraft, removeRoute, planCloudSync, getSchedulableAircraft, getBookableFlights, isCancelSubmission } = window.SkylineOperations;
 const supabaseClient = window.supabase && window.SKYLINE_SUPABASE_CONFIG
   ? window.supabase.createClient(window.SKYLINE_SUPABASE_CONFIG.url, window.SKYLINE_SUPABASE_CONFIG.publishableKey)
   : null;
@@ -625,18 +625,34 @@ function renderFlights() {
   statusFilter.onchange = renderRows;
   renderRows();
   const routeSel = document.getElementById('flight-route');
-  routeSel.innerHTML = state.routes.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.code)} ${escapeHtml(r.origin)}→${escapeHtml(r.dest)}</option>`).join('');
+  routeSel.innerHTML = '<option value="" selected disabled>Choose a route</option>' + state.routes.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.code)} ${escapeHtml(r.origin)}→${escapeHtml(r.dest)}</option>`).join('');
   const acSel = document.getElementById('flight-aircraft');
-  acSel.innerHTML = state.aircraft.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.tail)} ${escapeHtml(a.model)}</option>`).join('');
+  const schedulableAircraft = getSchedulableAircraft(state.aircraft);
+  acSel.innerHTML = '<option value="" selected disabled>Choose active aircraft</option>' + schedulableAircraft.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.tail)} ${escapeHtml(a.model)}</option>`).join('');
 
-  document.getElementById('add-flight').onclick = () => document.getElementById('flight-dialog').showModal();
+  const addFlightButton = document.getElementById('add-flight');
+  const flightCanBeCreated = state.routes.length > 0 && schedulableAircraft.length > 0;
+  addFlightButton.disabled = !flightCanBeCreated;
+  addFlightButton.title = flightCanBeCreated ? '' : 'Add a route and active aircraft before scheduling a flight.';
+  addFlightButton.onclick = () => document.getElementById('flight-dialog').showModal();
   const form = document.getElementById('flight-form');
+  const saveFlightButton = form.querySelector('button[value="default"]');
+  saveFlightButton.disabled = !flightCanBeCreated;
   const validationNote = document.getElementById('flight-validation-note');
   const updateFlightValidation = () => {
     const values = Object.fromEntries(new FormData(form));
     const aircraft = state.aircraft.find(item => item.id === values.aircraft);
     const conflict = findAircraftConflict(values.aircraft, values.route, values.departure);
-    if (aircraft && ['Maintenance', 'Grounded'].includes(aircraft.status)) {
+    if (!state.routes.length) {
+      validationNote.textContent = 'Add a route before scheduling a flight.';
+      validationNote.classList.add('flight-validation-error');
+    } else if (!schedulableAircraft.length) {
+      validationNote.textContent = 'Add an active aircraft before scheduling a flight.';
+      validationNote.classList.add('flight-validation-error');
+    } else if (!values.route || !values.aircraft) {
+      validationNote.textContent = 'Choose a route and active aircraft.';
+      validationNote.classList.add('flight-validation-error');
+    } else if (aircraft && aircraft.status !== 'Active') {
       validationNote.textContent = `${aircraft.tail} is ${aircraft.status.toLowerCase()} and cannot be scheduled.`;
       validationNote.classList.add('flight-validation-error');
     } else if (conflict) {
@@ -650,10 +666,11 @@ function renderFlights() {
   form.querySelectorAll('select, input[name="departure"]').forEach(field => field.onchange = updateFlightValidation);
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
-    if (form.returnValue === 'cancel') return;
+    if (isCancelSubmission(e)) return;
+    const route = state.routes.find(item => item.id === v.route);
     const aircraft = state.aircraft.find(item => item.id === v.aircraft);
     const conflict = findAircraftConflict(v.aircraft, v.route, v.departure);
-    if (aircraft && ['Maintenance', 'Grounded'].includes(aircraft.status) || conflict) {
+    if (!route || !aircraft || aircraft.status !== 'Active' || conflict) {
       e.preventDefault();
       updateFlightValidation();
       return;
@@ -696,7 +713,7 @@ function renderAircraft() {
   const form = document.getElementById('aircraft-form');
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
-    if (form.returnValue === 'cancel') return;
+    if (isCancelSubmission(e)) return;
     state.aircraft.push({ id: uid(), tail: v.tail, model: v.model, capacity: Number(v.capacity), status: v.status, hours: Number(v.hours) });
     logActivity('Aircraft ' + v.tail + ' added');
     saveData();
@@ -719,7 +736,7 @@ function renderCrew() {
   const form = document.getElementById('crew-form');
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
-    if (form.returnValue === 'cancel') return;
+    if (isCancelSubmission(e)) return;
     state.crew.push({ id: uid(), name: v.name, role: v.role, status: v.status, hours: Number(v.hours) });
     logActivity('Crew member ' + v.name + ' added');
     saveData();
@@ -734,7 +751,7 @@ function renderCrew() {
     assignmentNote.classList.toggle('assignment-conflict', Boolean(conflict));
   };
   assignmentForm.onsubmit = event => {
-    if (assignmentForm.returnValue === 'cancel') return;
+    if (isCancelSubmission(event)) return;
     const values = Object.fromEntries(new FormData(assignmentForm));
     const crew = state.crew.find(member => member.id === values.crew);
     if (!crew) return;
@@ -825,7 +842,7 @@ function renderRoutes() {
   const form = document.getElementById('route-form');
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
-    if (form.returnValue === 'cancel') return;
+    if (isCancelSubmission(e)) return;
     state.routes.push({ id: uid(), code: v.code, origin: v.origin, dest: v.dest, distance: Number(v.distance) });
     logActivity('Route ' + v.code + ' added');
     saveData();
@@ -852,7 +869,10 @@ function renderBookings() {
   }).join('') || '<div class="booking-capacity-empty">No active flights available.</div>';
   body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.bookings = state.bookings.filter(x => x.id !== b.dataset.del); saveData(); renderBookings(); });
   const flightSel = document.getElementById('booking-flight');
-  flightSel.innerHTML = state.flights.filter(f => f.status !== 'Cancelled').map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.number)}</option>`).join('') || '<option value="">No available flights</option>';
+  const bookableFlights = getBookableFlights(state.flights, state.aircraft);
+  flightSel.innerHTML = bookableFlights.length
+    ? '<option value="" selected disabled>Choose a flight</option>' + bookableFlights.map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.number)}</option>`).join('')
+    : '<option value="" selected disabled>No flights with available aircraft</option>';
   const capacityNote = document.getElementById('booking-capacity-note');
   const updateCapacityNote = () => {
     const flight = state.flights.find(item => item.id === flightSel.value);
@@ -864,15 +884,26 @@ function renderBookings() {
   };
   flightSel.onchange = updateCapacityNote;
   updateCapacityNote();
-  document.getElementById('add-booking').onclick = () => document.getElementById('booking-dialog').showModal();
+  const addBookingButton = document.getElementById('add-booking');
+  addBookingButton.disabled = bookableFlights.length === 0;
+  addBookingButton.title = bookableFlights.length ? '' : 'Add a non-cancelled flight with an aircraft that has capacity first.';
+  addBookingButton.onclick = () => document.getElementById('booking-dialog').showModal();
   const form = document.getElementById('booking-form');
+  form.querySelector('button[value="default"]').disabled = bookableFlights.length === 0;
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
-    if (form.returnValue === 'cancel') return;
+    if (isCancelSubmission(e)) return;
     const flight = state.flights.find(item => item.id === v.flight);
     const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
     const booked = state.bookings.filter(booking => booking.flight === v.flight).length;
-    if (aircraft && booked >= aircraft.capacity) {
+    const capacity = Number(aircraft?.capacity);
+    if (!flight || flight.status === 'Cancelled' || !aircraft || !Number.isFinite(capacity) || capacity <= 0) {
+      e.preventDefault();
+      capacityNote.textContent = 'Choose a non-cancelled flight with an aircraft that has seat capacity.';
+      capacityNote.classList.add('capacity-full');
+      return;
+    }
+    if (booked >= capacity) {
       e.preventDefault();
       capacityNote.textContent = 'This flight is full. Choose another flight.';
       capacityNote.classList.add('capacity-full');
