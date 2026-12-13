@@ -244,6 +244,7 @@ main { position: relative; z-index: 1; width: min(1280px, 100%); padding: 42px c
 .maintenance-note.attention { color: var(--coral); }
 .maintenance-note.current { color: var(--teal); }
 .aircraft-service-hours { display: block; margin-top: 4px; color: var(--muted); font: 9px "DM Mono", monospace; }
+.aircraft-type { color: var(--teal); font: 600 10px "DM Mono", monospace; }
 .aircraft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 230px; }
 .aircraft-actions select { max-width: 105px; padding: 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font-size: 11px; }
 .aircraft-actions button { background: var(--teal); color: #fff; }
@@ -258,6 +259,7 @@ td { color: var(--ink); }
 tbody tr:hover { background: #f6f9f6; }
 .actions button { border-radius: 5px; padding: 5px 8px; background: #fff0ed; color: #bd4d3b; font: 600 11px "Space Grotesk", sans-serif; }
 .actions button[data-assign] { margin-right: 5px; background: #e4f3ef; color: var(--teal); }
+.actions button[data-edit-aircraft] { background: var(--teal); color: #fff; }
 .unassigned { color: var(--muted); font: 11px "DM Mono", monospace; }
 .assignment-note { margin: -4px 0 0; color: var(--teal); font: 10px "DM Mono", monospace; }
 .assignment-note.assignment-conflict { color: var(--coral); }
@@ -278,12 +280,24 @@ tbody tr:hover { background: #f6f9f6; }
 .booking-capacity-empty { padding: 14px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; }
 .booking-capacity-note { margin: -4px 0 0; color: var(--teal); font: 10px "DM Mono", monospace; }
 .booking-capacity-note.capacity-full { color: var(--coral); }
-dialog { width: min(430px, calc(100% - 28px)); background: var(--surface); color: var(--ink); border-color: var(--line); border-radius: 11px; box-shadow: 0 25px 70px rgba(23,37,42,.22); }
+dialog { width: min(430px, calc(100% - 28px)); max-height: calc(100vh - 28px); overflow-y: auto; background: var(--surface); color: var(--ink); border-color: var(--line); border-radius: 11px; box-shadow: 0 25px 70px rgba(23,37,42,.22); }
+#aircraft-dialog { width: min(560px, calc(100% - 28px)); }
 dialog::backdrop { background: rgba(23,37,42,.34); backdrop-filter: blur(4px); }
 dialog h3 { margin: 0 0 4px; font-size: 20px; letter-spacing: -.04em; }
 dialog label { color: var(--muted); font-size: 11px; font-weight: 600; }
+dialog [hidden] { display: none; }
 dialog input, dialog select { padding: 10px; border-color: var(--line); background: #f7f9f6; color: var(--ink); font: 13px "Space Grotesk", sans-serif; }
 dialog input:focus, dialog select:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(8,127,117,.12); }
+dialog fieldset { margin: 2px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+dialog legend { padding: 0 5px; color: var(--teal); font: 600 11px "DM Mono", monospace; }
+.cabin-config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.cabin-config-grid input { min-width: 0; }
+.aircraft-config-summary { margin: 0; color: var(--muted); font-size: 12px; }
+.aircraft-config-summary strong { color: var(--teal); font: 600 14px "DM Mono", monospace; }
+.aircraft-config-note, .booking-price-note { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.aircraft-config-error { color: var(--coral); }
+.booking-price-note { margin-top: -6px; }
+input[readonly] { color: var(--teal); font-weight: 600; }
 .dialog-actions button[value="cancel"] { background: #eef2ef; color: var(--muted); }
 .dialog-actions button[value="default"] { background: var(--teal); }
 .status { font: 500 10px "DM Mono", monospace; }

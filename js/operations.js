@@ -48,6 +48,89 @@
   }
 
   const AIRCRAFT_SERVICE_INTERVAL_HOURS = 20000;
+  const COMMERCIAL_CABIN_CLASSES = ['Economy', 'Business', 'First'];
+  const PRIVATE_CABIN_CLASS = 'Private';
+  const DEFAULT_CLASS_FARES = { Economy: 450, Business: 1200, First: 2500 };
+
+  function getAircraftCapacity(seatConfiguration) {
+    return Object.values(seatConfiguration || {}).reduce((total, cabin) => total + Number(cabin.seats || 0), 0);
+  }
+
+  function createDefaultSeatConfiguration(capacity, aircraftType = 'Commercial') {
+    const total = Number(capacity);
+    if (!Number.isInteger(total) || total < 1) throw new RangeError('Aircraft capacity must be a positive whole number.');
+    if (aircraftType === 'Private') {
+      return { Private: { seats: total, price: 1500 } };
+    }
+    const economySeats = Math.max(1, Math.floor(total * 0.75));
+    const businessSeats = Math.floor(total * 0.2);
+    const firstSeats = total - economySeats - businessSeats;
+    return {
+      Economy: { seats: economySeats, price: DEFAULT_CLASS_FARES.Economy },
+      Business: { seats: businessSeats, price: DEFAULT_CLASS_FARES.Business },
+      First: { seats: firstSeats, price: DEFAULT_CLASS_FARES.First }
+    };
+  }
+
+  function validateAircraftConfiguration(aircraftType, seatConfiguration, charterPrice) {
+    if (!['Commercial', 'Private'].includes(aircraftType)) return 'Choose a valid aircraft type.';
+    const classes = aircraftType === 'Private' ? [PRIVATE_CABIN_CLASS] : COMMERCIAL_CABIN_CLASSES;
+    let totalSeats = 0;
+    for (const cabinClass of classes) {
+      const cabin = seatConfiguration?.[cabinClass];
+      const seats = Number(cabin?.seats);
+      const price = Number(cabin?.price);
+      if (!Number.isInteger(seats) || seats < 0) return `${cabinClass} seats must be a non-negative whole number.`;
+      if (!Number.isFinite(price) || price < 0) return `${cabinClass} fare must be a non-negative amount.`;
+      if (seats > 0 && price <= 0) return `Set a positive per-seat fare for ${cabinClass}.`;
+      totalSeats += seats;
+    }
+    if (totalSeats < 1) return 'Add at least one passenger seat to the aircraft.';
+    if (aircraftType === 'Private' && (!Number.isFinite(Number(charterPrice)) || Number(charterPrice) <= 0)) {
+      return 'Set a positive whole-aircraft charter price for this private aircraft.';
+    }
+    return null;
+  }
+
+  function getAircraftBookingConflict(aircraftId, aircraftType, seatConfiguration, flights, bookings) {
+    const capacity = getAircraftCapacity(seatConfiguration);
+    for (const flight of flights.filter(item => item.aircraft === aircraftId)) {
+      const flightBookings = bookings.filter(booking => booking.flight === flight.id);
+      const charterBookings = flightBookings.filter(booking => booking.bookingType === 'Charter');
+      if (charterBookings.length && (aircraftType !== 'Private' || flightBookings.length > 1)) return flight;
+      if (charterBookings.length) continue;
+
+      const seatBookings = flightBookings.filter(booking => booking.bookingType !== 'Charter');
+      if (seatBookings.length > capacity) return flight;
+      const bookingsByClass = new Map();
+      seatBookings.forEach(booking => bookingsByClass.set(booking.cls, (bookingsByClass.get(booking.cls) || 0) + 1));
+      for (const [cabinClass, count] of bookingsByClass) {
+        if (aircraftType === 'Private' && cabinClass !== PRIVATE_CABIN_CLASS) return flight;
+        if (aircraftType === 'Commercial' && cabinClass === PRIVATE_CABIN_CLASS) return flight;
+        if (count > Number(seatConfiguration[cabinClass]?.seats || 0)) return flight;
+      }
+    }
+    return null;
+  }
+
+  function normalizeAircraftConfiguration(aircraft) {
+    const aircraftType = aircraft.aircraftType === 'Private' ? 'Private' : 'Commercial';
+    const configuration = aircraft.seatConfiguration && Object.keys(aircraft.seatConfiguration).length
+      ? aircraft.seatConfiguration
+      : createDefaultSeatConfiguration(aircraft.capacity, aircraftType);
+    const charterPrice = aircraft.charterPrice == null
+      ? (aircraftType === 'Private' ? 12000 : 0)
+      : Number(aircraft.charterPrice);
+    const error = validateAircraftConfiguration(aircraftType, configuration, charterPrice);
+    if (error) throw new RangeError(`Invalid configuration for aircraft ${aircraft.tail || aircraft.id}: ${error}`);
+    return {
+      ...aircraft,
+      aircraftType,
+      seatConfiguration: configuration,
+      charterPrice,
+      capacity: getAircraftCapacity(configuration)
+    };
+  }
 
   function getAircraftServiceInfo(aircraft) {
     const hours = Number(aircraft.hours ?? 0);
@@ -84,14 +167,75 @@
     return { from: previousStatus, to: aircraft.status };
   }
 
-  function getBookableFlights(flights, aircraft) {
+  function getBookableFlights(flights, aircraft, bookings = []) {
     const aircraftById = new Map(aircraft.map(item => [item.id, item]));
     return flights.filter(flight => {
       const assignedAircraft = aircraftById.get(flight.aircraft);
       return !['Cancelled', 'Arrived'].includes(flight.status) &&
         assignedAircraft?.status === 'Active' &&
-        Number(assignedAircraft.capacity) > 0;
+        Number(assignedAircraft.capacity) > 0 &&
+        !bookings.some(booking => booking.flight === flight.id && booking.bookingType === 'Charter');
     });
+  }
+
+  function getConfiguredBookingPrice(aircraft, bookingType, cabinClass) {
+    if (!aircraft) return null;
+    if (bookingType === 'Charter') {
+      if (aircraft.aircraftType !== 'Private') return null;
+      const charterPrice = Number(aircraft.charterPrice);
+      return Number.isFinite(charterPrice) && charterPrice > 0 ? charterPrice : null;
+    }
+    if (bookingType !== 'Seat') return null;
+    const cabin = aircraft.seatConfiguration?.[cabinClass];
+    const price = Number(cabin?.price);
+    return Number(cabin?.seats) > 0 && Number.isFinite(price) && price > 0 ? price : null;
+  }
+
+  function getCrewAssignmentError(crew, flightId) {
+    return crew?.status === 'Off Duty' && flightId ? 'Off Duty crew members cannot be assigned to flights.' : null;
+  }
+
+  function getRouteAnalytics(routeId, flights, aircraft, bookings) {
+    const routeFlights = flights.filter(flight => flight.route === routeId && flight.status !== 'Cancelled');
+    const flightIds = new Set(routeFlights.map(flight => flight.id));
+    const routeBookings = bookings.filter(booking => flightIds.has(booking.flight));
+    const aircraftById = new Map(aircraft.map(item => [item.id, item]));
+    let capacity = 0;
+    let bookedSeats = 0;
+    let forecast = 0;
+
+    routeFlights.forEach(flight => {
+      const assignedAircraft = aircraftById.get(flight.aircraft);
+      if (!assignedAircraft) return;
+      const operated = ['Departed', 'Arrived'].includes(flight.status);
+      const seats = Number(assignedAircraft.capacity) || 0;
+      const flightBookings = routeBookings.filter(booking => booking.flight === flight.id);
+      if (operated || assignedAircraft.status === 'Active') {
+        capacity += seats;
+        bookedSeats += flightBookings.some(booking => booking.bookingType === 'Charter')
+          ? seats
+          : flightBookings.length;
+      }
+      if (!operated && assignedAircraft.status === 'Active') {
+        const seatRevenue = Object.values(assignedAircraft.seatConfiguration || {}).reduce(
+          (sum, cabin) => sum + Number(cabin.seats || 0) * Number(cabin.price || 0),
+          0
+        );
+        forecast += assignedAircraft.aircraftType === 'Private'
+          ? Math.max(seatRevenue, Number(assignedAircraft.charterPrice) || 0)
+          : seatRevenue;
+      }
+    });
+
+    const revenue = routeBookings.reduce((sum, booking) => sum + Number(booking.price || 0), 0);
+    return {
+      flights: routeFlights.length,
+      bookings: routeBookings.length,
+      revenue,
+      capacity,
+      loadFactor: capacity ? Math.min(100, Math.round((bookedSeats / capacity) * 100)) : 0,
+      forecast
+    };
   }
 
   function findSeatConflict(bookings, flightId, seat, excludeBookingId = null) {
@@ -169,10 +313,20 @@
     planCloudSync,
     getSchedulableAircraft,
     AIRCRAFT_SERVICE_INTERVAL_HOURS,
+    COMMERCIAL_CABIN_CLASSES,
+    PRIVATE_CABIN_CLASS,
+    getAircraftCapacity,
+    createDefaultSeatConfiguration,
+    validateAircraftConfiguration,
+    getAircraftBookingConflict,
+    normalizeAircraftConfiguration,
     getAircraftServiceInfo,
     setAircraftStatus,
     completeAircraftService,
     getBookableFlights,
+    getConfiguredBookingPrice,
+    getCrewAssignmentError,
+    getRouteAnalytics,
     findSeatConflict,
     isCancelSubmission,
     flightDurationMs,

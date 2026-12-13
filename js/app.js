@@ -9,6 +9,16 @@ const {
   planCloudSync,
   getSchedulableAircraft,
   AIRCRAFT_SERVICE_INTERVAL_HOURS,
+  COMMERCIAL_CABIN_CLASSES,
+  PRIVATE_CABIN_CLASS,
+  getAircraftCapacity,
+  createDefaultSeatConfiguration,
+  validateAircraftConfiguration,
+  getAircraftBookingConflict,
+  getConfiguredBookingPrice,
+  getCrewAssignmentError,
+  getRouteAnalytics,
+  normalizeAircraftConfiguration,
   getAircraftServiceInfo,
   setAircraftStatus,
   completeAircraftService,
@@ -189,9 +199,16 @@ async function syncCloudData(session) {
       return syncLocalToCloud(session);
     }
     tables.forEach((table, index) => {
-      state[table] = results[index].data.map(({ user_id, actual_departure, actual_arrival, last_service_hours, ...item }) => {
+      state[table] = results[index].data.map(({ user_id, actual_departure, actual_arrival, last_service_hours, aircraft_type, seat_configuration, charter_price, booking_type, ...item }) => {
         if (table === 'flights') return { ...item, actualDeparture: actual_departure, actualArrival: actual_arrival };
-        if (table === 'aircraft') return { ...item, lastServiceHours: last_service_hours ?? 0 };
+        if (table === 'aircraft') return normalizeAircraftConfiguration({
+          ...item,
+          lastServiceHours: last_service_hours ?? 0,
+          aircraftType: aircraft_type || 'Commercial',
+          seatConfiguration: seat_configuration,
+          charterPrice: charter_price
+        });
+        if (table === 'bookings') return { ...item, bookingType: booking_type || 'Seat' };
         return item;
       });
     });
@@ -227,7 +244,15 @@ async function syncLocalToCloud(session) {
         actual_arrival: actualArrival || null
       }))
       : table === 'aircraft'
-        ? scopedRows.map(({ lastServiceHours, ...row }) => ({ ...row, last_service_hours: lastServiceHours ?? 0 }))
+        ? scopedRows.map(({ lastServiceHours, aircraftType, seatConfiguration, charterPrice, ...row }) => ({
+          ...row,
+          last_service_hours: lastServiceHours ?? 0,
+          aircraft_type: aircraftType || 'Commercial',
+          seat_configuration: seatConfiguration,
+          charter_price: charterPrice ?? 0
+        }))
+        : table === 'bookings'
+          ? scopedRows.map(({ bookingType, ...row }) => ({ ...row, booking_type: bookingType || 'Seat' }))
         : scopedRows;
     if (rows.length) {
       const upsert = await supabaseClient.from(table).upsert(rows);
@@ -251,7 +276,7 @@ function seedData() {
   const a1 = { id: uid(), tail: 'N123SK', model: 'Boeing 777', capacity: 300, status: 'Active', hours: 12400 };
   const a2 = { id: uid(), tail: 'N456SK', model: 'Airbus A350', capacity: 280, status: 'Active', hours: 8900 };
   const a3 = { id: uid(), tail: 'N789SK', model: 'Boeing 737', capacity: 180, status: 'Maintenance', hours: 21000 };
-  state.aircraft.push(a1, a2, a3);
+  state.aircraft.push(...[a1, a2, a3].map(normalizeAircraftConfiguration));
   const c1 = { id: uid(), name: 'John Carter', role: 'Pilot', status: 'On Duty', hours: 8500 };
   const c2 = { id: uid(), name: 'Sarah Lee', role: 'Co-Pilot', status: 'Available', hours: 4200 };
   const c3 = { id: uid(), name: 'Mike Brown', role: 'Flight Attendant', status: 'On Duty', hours: 3100 };
@@ -263,10 +288,10 @@ function seedData() {
   const f3 = { id: uid(), number: 'SK303', route: r3.id, aircraft: a3.id, departure: new Date(now - 1800000).toISOString(), status: 'Delayed' };
   state.flights.push(f1, f2, f3);
   state.bookings.push(
-    { id: uid(), passenger: 'Alice Johnson', flight: f1.id, seat: '12A', cls: 'Economy', price: 450 },
-    { id: uid(), passenger: 'Bob Smith', flight: f1.id, seat: '1A', cls: 'Business', price: 1200 },
-    { id: uid(), passenger: 'Carol Davis', flight: f2.id, seat: '8C', cls: 'Economy', price: 600 },
-    { id: uid(), passenger: 'Dan Evans', flight: f2.id, seat: '2F', cls: 'First', price: 2500 }
+    { id: uid(), passenger: 'Alice Johnson', flight: f1.id, seat: '12A', cls: 'Economy', price: 450, bookingType: 'Seat' },
+    { id: uid(), passenger: 'Bob Smith', flight: f1.id, seat: '1A', cls: 'Business', price: 1200, bookingType: 'Seat' },
+    { id: uid(), passenger: 'Carol Davis', flight: f2.id, seat: '8C', cls: 'Economy', price: 600, bookingType: 'Seat' },
+    { id: uid(), passenger: 'Dan Evans', flight: f2.id, seat: '2F', cls: 'First', price: 2500, bookingType: 'Seat' }
   );
   logActivity('Seeded demo data');
   saveData();
@@ -274,6 +299,9 @@ function seedData() {
 
 let state = loadData();
 Object.keys(defaultData).forEach(k => { if (!state[k]) state[k] = []; });
+state.aircraft = state.aircraft.map(normalizeAircraftConfiguration);
+state.bookings = state.bookings.map(booking => ({ ...booking, bookingType: booking.bookingType || 'Seat' }));
+if (state.aircraft.length) localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 seedData();
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
@@ -477,9 +505,9 @@ function renderRevenueAnalytics() {
   if (!analytics) return;
   const totalRevenue = state.bookings.reduce((sum, booking) => sum + Number(booking.price || 0), 0);
   const averageFare = state.bookings.length ? totalRevenue / state.bookings.length : 0;
-  const premiumBookings = state.bookings.filter(booking => ['Business', 'First'].includes(booking.cls));
+  const premiumBookings = state.bookings.filter(booking => ['Business', 'First', PRIVATE_CABIN_CLASS].includes(booking.cls));
   const premiumShare = state.bookings.length ? Math.round((premiumBookings.length / state.bookings.length) * 100) : 0;
-  const classes = ['Economy', 'Business', 'First'].map(name => {
+  const classes = [...COMMERCIAL_CABIN_CLASSES, PRIVATE_CABIN_CLASS].map(name => {
     const bookings = state.bookings.filter(booking => booking.cls === name);
     return { name, revenue: bookings.reduce((sum, booking) => sum + Number(booking.price || 0), 0), count: bookings.length };
   });
@@ -487,7 +515,7 @@ function renderRevenueAnalytics() {
   analytics.innerHTML = `
     <div class="revenue-metrics">
       <div><span>Total revenue</span><strong>${money(totalRevenue)}</strong></div>
-      <div><span>Average fare</span><strong>${money(Math.round(averageFare))}</strong></div>
+      <div><span>Average booking value</span><strong>${money(Math.round(averageFare))}</strong></div>
       <div><span>Premium share</span><strong>${premiumShare}%</strong></div>
     </div>
     <div class="class-revenue">
@@ -700,9 +728,16 @@ function downloadExport(format) {
     type = 'text/csv';
   } else {
     filename = 'skyline-ops-bookings.csv';
-    content = [['Passenger', 'Flight', 'Seat', 'Class', 'Price'], ...state.bookings.map(booking => {
+    content = [['Passenger', 'Flight', 'Booking type', 'Seat', 'Class', 'Price'], ...state.bookings.map(booking => {
       const flight = state.flights.find(item => item.id === booking.flight);
-      return [booking.passenger, flight ? flight.number : '', booking.seat, booking.cls, booking.price];
+      return [
+        booking.passenger,
+        flight ? flight.number : '',
+        booking.bookingType || 'Seat',
+        booking.bookingType === 'Charter' ? 'Whole aircraft' : booking.seat,
+        booking.cls,
+        booking.price
+      ];
     })].map(row => row.map(csvValue).join(',')).join('\r\n');
     type = 'text/csv';
   }
@@ -948,11 +983,11 @@ function renderAircraft() {
       .map(status => `<option ${status === a.status ? 'selected' : ''}>${status}</option>`).join('');
     const canCompleteService = a.status === 'Maintenance' || (a.status === 'Active' && metrics.serviceDue);
     return `<tr>
-    <td>${escapeHtml(a.tail)}</td><td>${escapeHtml(a.model)}</td><td>${escapeHtml(a.capacity)}</td>
+    <td>${escapeHtml(a.tail)}</td><td>${escapeHtml(a.model)}</td><td><span class="aircraft-type">${escapeHtml(a.aircraftType)}</span></td><td>${escapeHtml(a.capacity)}</td>
     <td><span class="status ${escapeHtml(a.status)}">${escapeHtml(a.status)}</span></td>
     <td>${Number(a.hours).toLocaleString()}<small class="aircraft-service-hours">${metrics.hoursSinceService.toLocaleString()} / ${AIRCRAFT_SERVICE_INTERVAL_HOURS.toLocaleString()} since service</small></td>
     <td><div class="utilization"><div class="utilization-label"><span>${metrics.utilization}%</span><small>${metrics.assignedFlights} flight${metrics.assignedFlights === 1 ? '' : 's'}</small></div><i class="utilization-track"><b style="width: ${metrics.utilization}%"></b></i><em class="maintenance-note ${serviceClass}">${escapeHtml(serviceNote)}</em></div></td>
-    <td class="actions"><div class="aircraft-actions"><select data-aircraft-status="${escapeHtml(a.id)}" aria-label="Set status for ${escapeHtml(a.tail)}">${statusOptions}</select><button data-save-aircraft-status="${escapeHtml(a.id)}">Update</button>${canCompleteService ? `<button data-complete-aircraft-service="${escapeHtml(a.id)}">Complete service</button>` : ''}<button data-del="${escapeHtml(a.id)}">Delete</button></div></td>
+    <td class="actions"><div class="aircraft-actions"><select data-aircraft-status="${escapeHtml(a.id)}" aria-label="Set status for ${escapeHtml(a.tail)}">${statusOptions}</select><button data-save-aircraft-status="${escapeHtml(a.id)}">Update</button>${canCompleteService ? `<button data-complete-aircraft-service="${escapeHtml(a.id)}">Complete service</button>` : ''}<button data-edit-aircraft="${escapeHtml(a.id)}">Edit</button><button data-del="${escapeHtml(a.id)}">Delete</button></div></td>
   </tr>`;
   }).join('');
   body.querySelectorAll('[data-save-aircraft-status]').forEach(button => button.onclick = () => {
@@ -984,13 +1019,109 @@ function renderAircraft() {
     saveData();
     renderAircraft();
   });
-  document.getElementById('add-aircraft').onclick = () => document.getElementById('aircraft-dialog').showModal();
   const form = document.getElementById('aircraft-form');
+  const aircraftType = form.elements.aircraftType;
+  const commercialConfig = document.getElementById('aircraft-commercial-config');
+  const privateConfig = document.getElementById('aircraft-private-config');
+  const capacityOutput = document.getElementById('aircraft-total-capacity');
+  const configNote = document.getElementById('aircraft-config-note');
+  const defaultConfigNote = configNote.textContent;
+  const dialogTitle = document.getElementById('aircraft-dialog-title');
+  let editingAircraftId = null;
+  const updateCapacityPreview = () => {
+    const formData = new FormData(form);
+    const names = aircraftType.value === 'Private'
+      ? ['privateSeats']
+      : ['economySeats', 'businessSeats', 'firstSeats'];
+    const total = names.reduce((sum, name) => sum + (Number(formData.get(name)) || 0), 0);
+    capacityOutput.textContent = total.toLocaleString();
+  };
+  const updateAircraftTypeFields = () => {
+    const isPrivate = aircraftType.value === 'Private';
+    commercialConfig.disabled = isPrivate;
+    commercialConfig.hidden = isPrivate;
+    privateConfig.disabled = !isPrivate;
+    privateConfig.hidden = !isPrivate;
+    updateCapacityPreview();
+  };
+  const openAircraftEditor = aircraftId => {
+    const aircraft = aircraftId ? state.aircraft.find(item => item.id === aircraftId) : null;
+    if (aircraftId && !aircraft) return;
+    editingAircraftId = aircraft?.id || null;
+    form.reset();
+    configNote.textContent = defaultConfigNote;
+    configNote.classList.remove('aircraft-config-error');
+    dialogTitle.textContent = aircraft ? `Edit ${aircraft.tail}` : 'Add Aircraft';
+    if (aircraft) {
+      form.elements.tail.value = aircraft.tail;
+      form.elements.model.value = aircraft.model;
+      form.elements.aircraftType.value = aircraft.aircraftType;
+      form.elements.status.value = aircraft.status;
+      form.elements.hours.value = aircraft.hours;
+      const commercialDefaults = createDefaultSeatConfiguration(aircraft.capacity, 'Commercial');
+      const privateDefaults = createDefaultSeatConfiguration(aircraft.capacity, 'Private');
+      COMMERCIAL_CABIN_CLASSES.forEach(cabinClass => {
+        const key = cabinClass.toLowerCase();
+        const cabin = aircraft.seatConfiguration[cabinClass] || commercialDefaults[cabinClass];
+        form.elements[`${key}Seats`].value = cabin.seats;
+        form.elements[`${key}Price`].value = cabin.price;
+      });
+      const privateCabin = aircraft.seatConfiguration[PRIVATE_CABIN_CLASS] || privateDefaults[PRIVATE_CABIN_CLASS];
+      form.elements.privateSeats.value = privateCabin.seats;
+      form.elements.privatePrice.value = privateCabin.price;
+      form.elements.charterPrice.value = aircraft.charterPrice || 12000;
+    }
+    updateAircraftTypeFields();
+    document.getElementById('aircraft-dialog').showModal();
+  };
+  aircraftType.onchange = updateAircraftTypeFields;
+  form.querySelectorAll('input').forEach(input => input.addEventListener('input', updateCapacityPreview));
+  body.querySelectorAll('[data-edit-aircraft]').forEach(button => button.onclick = () => openAircraftEditor(button.dataset.editAircraft));
+  document.getElementById('add-aircraft').onclick = () => openAircraftEditor();
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
     if (isCancelSubmission(e)) return;
-    state.aircraft.push({ id: uid(), tail: v.tail, model: v.model, capacity: Number(v.capacity), status: v.status, hours: Number(v.hours) });
-    logActivity('Aircraft ' + v.tail + ' added');
+    const seatConfiguration = v.aircraftType === 'Private'
+      ? { [PRIVATE_CABIN_CLASS]: { seats: Number(v.privateSeats), price: Number(v.privatePrice) } }
+      : Object.fromEntries(COMMERCIAL_CABIN_CLASSES.map(cabinClass => {
+        const key = cabinClass.toLowerCase();
+        return [cabinClass, { seats: Number(v[`${key}Seats`]), price: Number(v[`${key}Price`]) }];
+      }));
+    const charterPrice = v.aircraftType === 'Private' ? Number(v.charterPrice) : 0;
+    const validationError = validateAircraftConfiguration(v.aircraftType, seatConfiguration, charterPrice);
+    if (validationError) {
+      e.preventDefault();
+      configNote.textContent = validationError;
+      configNote.classList.add('aircraft-config-error');
+      return;
+    }
+    const aircraft = state.aircraft.find(item => item.id === editingAircraftId);
+    const conflictingFlight = aircraft && getAircraftBookingConflict(aircraft.id, v.aircraftType, seatConfiguration, state.flights, state.bookings);
+    if (conflictingFlight) {
+      e.preventDefault();
+      configNote.textContent = `Cannot change this configuration: flight ${conflictingFlight.number} has bookings that depend on the current aircraft type or seat capacity.`;
+      configNote.classList.add('aircraft-config-error');
+      return;
+    }
+    const updatedAircraft = {
+      ...(aircraft || {}),
+      id: aircraft?.id || uid(),
+      tail: v.tail.trim(),
+      model: v.model.trim(),
+      aircraftType: v.aircraftType,
+      seatConfiguration,
+      charterPrice,
+      capacity: getAircraftCapacity(seatConfiguration),
+      status: v.status,
+      hours: Number(v.hours)
+    };
+    if (aircraft) {
+      Object.assign(aircraft, updatedAircraft);
+      logActivity(`Aircraft ${v.tail} configuration updated`);
+    } else {
+      state.aircraft.push(updatedAircraft);
+      logActivity(`Aircraft ${v.tail} added`);
+    }
     saveData();
     renderAircraft();
   };
@@ -1011,11 +1142,14 @@ function renderCrew() {
   const form = document.getElementById('crew-form');
   const dialogTitle = document.getElementById('crew-dialog-title');
   const saveButton = document.getElementById('crew-save');
+  const crewValidationNote = document.getElementById('crew-validation-note');
   const openCrewEditor = crewId => {
     const crew = crewId ? state.crew.find(item => item.id === crewId) : null;
     if (crewId && !crew) return;
     editingCrewId = crew?.id || null;
     form.reset();
+    crewValidationNote.textContent = '';
+    crewValidationNote.classList.remove('assignment-conflict');
     dialogTitle.textContent = crew ? `Edit ${crew.name}` : 'Add Crew Member';
     saveButton.textContent = crew ? 'Save Changes' : 'Add Crew Member';
     if (crew) {
@@ -1032,6 +1166,12 @@ function renderCrew() {
     const v = Object.fromEntries(new FormData(form));
     if (isCancelSubmission(e)) return;
     const crew = state.crew.find(item => item.id === editingCrewId);
+    if (crew && v.status === 'Off Duty' && crew.flight) {
+      e.preventDefault();
+      crewValidationNote.textContent = 'Unassign this crew member before changing their status to Off Duty.';
+      crewValidationNote.classList.add('assignment-conflict');
+      return;
+    }
     if (crew) {
       Object.assign(crew, { name: v.name, role: v.role, status: v.status, hours: Number(v.hours) });
       logActivity(`Crew member ${v.name} updated`);
@@ -1046,15 +1186,24 @@ function renderCrew() {
   const assignmentNote = document.getElementById('assignment-note');
   const updateAssignmentNote = () => {
     const values = Object.fromEntries(new FormData(assignmentForm));
+    const crew = state.crew.find(member => member.id === values.crew);
     const conflict = findCrewConflict(values.crew, values.flight);
-    assignmentNote.textContent = conflict ? `Conflict: ${conflict.number} overlaps this flight.` : 'No schedule conflicts detected.';
-    assignmentNote.classList.toggle('assignment-conflict', Boolean(conflict));
+    const assignmentError = getCrewAssignmentError(crew, values.flight);
+    assignmentNote.textContent = assignmentError || (conflict ? `Conflict: ${conflict.number} overlaps this flight.` : 'No schedule conflicts detected.');
+    assignmentNote.classList.toggle('assignment-conflict', Boolean(conflict || assignmentError));
   };
   assignmentForm.onsubmit = event => {
     if (isCancelSubmission(event)) return;
     const values = Object.fromEntries(new FormData(assignmentForm));
     const crew = state.crew.find(member => member.id === values.crew);
     if (!crew) return;
+    const assignmentError = getCrewAssignmentError(crew, values.flight);
+    if (assignmentError) {
+      event.preventDefault();
+      assignmentNote.textContent = assignmentError;
+      assignmentNote.classList.add('assignment-conflict');
+      return;
+    }
     const conflict = findCrewConflict(values.crew, values.flight);
     if (conflict) {
       event.preventDefault();
@@ -1109,8 +1258,9 @@ function openCrewAssignment(crewId) {
   flightSelect.value = crew?.flight || '';
   const assignmentNote = document.getElementById('assignment-note');
   const conflict = findCrewConflict(crewId, flightSelect.value);
-  assignmentNote.textContent = conflict ? `Conflict: ${conflict.number} overlaps this flight.` : 'No schedule conflicts detected.';
-  assignmentNote.classList.toggle('assignment-conflict', Boolean(conflict));
+  const assignmentError = getCrewAssignmentError(crew, flightSelect.value);
+  assignmentNote.textContent = assignmentError || (conflict ? `Conflict: ${conflict.number} overlaps this flight.` : 'No schedule conflicts detected.');
+  assignmentNote.classList.toggle('assignment-conflict', Boolean(conflict || assignmentError));
   document.getElementById('crew-assignment-dialog').showModal();
 }
 
@@ -1118,17 +1268,10 @@ function renderRoutes() {
   const body = document.getElementById('routes-body');
   let editingRouteId = null;
   body.innerHTML = state.routes.map(r => {
-    const routeFlights = state.flights.filter(flight => flight.route === r.id);
-    const flightIds = new Set(routeFlights.map(flight => flight.id));
-    const routeBookings = state.bookings.filter(booking => flightIds.has(booking.flight));
-    const routeRevenue = routeBookings.reduce((sum, booking) => sum + Number(booking.price || 0), 0);
-    const availableSeats = routeFlights.reduce((sum, flight) => sum + Number(state.aircraft.find(aircraft => aircraft.id === flight.aircraft)?.capacity || 0), 0);
-    const loadFactor = availableSeats ? Math.min(100, Math.round((routeBookings.length / availableSeats) * 100)) : 0;
-    const averageFare = routeBookings.length ? routeRevenue / routeBookings.length : 0;
-    const fullFlightForecast = averageFare * availableSeats;
+    const metrics = getRouteAnalytics(r.id, state.flights, state.aircraft, state.bookings);
     return `<tr>
     <td><strong class="route-code">${escapeHtml(r.code)}</strong></td><td>${escapeHtml(r.origin)}</td><td>${escapeHtml(r.dest)}</td><td>${Number(r.distance).toLocaleString()}</td>
-    <td><span class="route-metric">${routeFlights.length}</span></td><td><span class="route-metric">${routeBookings.length}</span></td><td><span class="route-load">${loadFactor}%</span></td><td><span class="route-revenue">${money(routeRevenue)}</span></td><td><span class="route-forecast">${fullFlightForecast ? money(Math.round(fullFlightForecast)) : '—'}</span></td>
+    <td><span class="route-metric">${metrics.flights}</span></td><td><span class="route-metric">${metrics.bookings}</span></td><td><span class="route-load">${metrics.loadFactor}%</span></td><td><span class="route-revenue">${money(metrics.revenue)}</span></td><td><span class="route-forecast">${metrics.forecast ? money(Math.round(metrics.forecast)) : '—'}</span></td>
     <td class="actions"><button data-edit-route="${escapeHtml(r.id)}">Edit</button><button data-del="${escapeHtml(r.id)}">Delete</button></td>
   </tr>`;
   }).join('');
@@ -1190,7 +1333,15 @@ function renderBookings() {
   const capacityNote = document.getElementById('booking-capacity-note');
   const dialogTitle = document.getElementById('booking-dialog-title');
   const saveButton = document.getElementById('booking-save');
-  const bookableFlights = getBookableFlights(state.flights, state.aircraft);
+  const bookingTypeField = document.getElementById('booking-type-field');
+  const bookingTypeSelect = document.getElementById('booking-type');
+  const bookingSeatField = document.getElementById('booking-seat-field');
+  const bookingSeatInput = document.getElementById('booking-seat');
+  const bookingClassField = document.getElementById('booking-class-field');
+  const bookingClassSelect = document.getElementById('booking-class');
+  const bookingPriceInput = document.getElementById('booking-price');
+  const bookingPriceNote = document.getElementById('booking-price-note');
+  const bookableFlights = getBookableFlights(state.flights, state.aircraft, state.bookings);
   let editingBookingId = null;
   const renderFlightOptions = booking => {
     const options = bookableFlights.map(flight => `<option value="${escapeHtml(flight.id)}">${escapeHtml(flight.number)}</option>`);
@@ -1204,14 +1355,15 @@ function renderBookings() {
   };
   body.innerHTML = state.bookings.map(b => {
     const f = state.flights.find(x => x.id === b.flight);
+    const isCharter = b.bookingType === 'Charter';
     return `<tr>
-      <td>${escapeHtml(b.passenger)}</td><td>${escapeHtml(f ? f.number : '-')}</td><td>${escapeHtml(b.seat)}</td><td>${escapeHtml(b.cls)}</td><td>${money(b.price)}</td>
+      <td>${escapeHtml(b.passenger)}</td><td>${escapeHtml(f ? f.number : '-')}</td><td>${isCharter ? 'Whole aircraft' : escapeHtml(b.seat)}</td><td>${isCharter ? 'Charter' : escapeHtml(b.cls)}</td><td>${money(b.price)}</td>
       <td class="actions"><button data-edit-booking="${escapeHtml(b.id)}">Edit</button><button data-del="${escapeHtml(b.id)}">Delete</button></td>
     </tr>`;
   }).join('');
   capacitySummary.innerHTML = bookableFlights.map(flight => {
     const aircraft = state.aircraft.find(item => item.id === flight.aircraft);
-    const booked = state.bookings.filter(booking => booking.flight === flight.id).length;
+    const booked = state.bookings.filter(booking => booking.flight === flight.id && booking.bookingType !== 'Charter').length;
     const capacity = aircraft?.capacity || 0;
     const loadFactor = capacity ? Math.min(100, Math.round((booked / capacity) * 100)) : 0;
     return `<div class="booking-capacity-card"><div><strong>${escapeHtml(flight.number)}</strong><span>${booked} / ${capacity || '—'} seats</span></div><i><b style="width: ${loadFactor}%"></b></i><small>${loadFactor}% load</small></div>`;
@@ -1227,14 +1379,70 @@ function renderBookings() {
   const updateCapacityNote = () => {
     const flight = state.flights.find(item => item.id === flightSel.value);
     const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
-    const booked = state.bookings.filter(booking => booking.flight === flight?.id && booking.id !== editingBookingId).length;
-    const remaining = aircraft ? Math.max(0, aircraft.capacity - booked) : 0;
+    const otherBookings = state.bookings.filter(booking => booking.flight === flight?.id && booking.id !== editingBookingId);
+    const seatBookings = otherBookings.filter(booking => booking.bookingType !== 'Charter');
+    const bookedInClass = seatBookings.filter(booking => booking.cls === bookingClassSelect.value).length;
+    const classCapacity = Number(aircraft?.seatConfiguration?.[bookingClassSelect.value]?.seats || 0);
+    const remaining = aircraft ? Math.max(0, aircraft.capacity - seatBookings.length) : 0;
+    const isCharter = bookingTypeSelect.value === 'Charter';
     capacityNote.textContent = !aircraft
       ? 'Aircraft capacity unavailable'
       : aircraft.status !== 'Active'
         ? `Aircraft is ${aircraft.status.toLowerCase()}; new bookings are unavailable`
-        : `${remaining} seat${remaining === 1 ? '' : 's'} remaining · ${booked} of ${aircraft.capacity} booked`;
-    capacityNote.classList.toggle('capacity-full', Boolean(aircraft && (aircraft.status !== 'Active' || remaining === 0)));
+        : isCharter
+          ? otherBookings.length
+            ? 'A whole-aircraft charter requires an otherwise empty flight.'
+            : `Exclusive whole-aircraft charter · ${money(aircraft.charterPrice)}`
+          : otherBookings.some(booking => booking.bookingType === 'Charter')
+            ? 'This flight is already reserved as a whole-aircraft charter.'
+            : `${remaining} seats remaining overall · ${Math.max(0, classCapacity - bookedInClass)} ${bookingClassSelect.value} seats remaining`;
+    capacityNote.classList.toggle('capacity-full', Boolean(aircraft && (
+      aircraft.status !== 'Active' ||
+      (isCharter && otherBookings.length > 0) ||
+      (!isCharter && (remaining === 0 || classCapacity <= bookedInClass || otherBookings.some(booking => booking.bookingType === 'Charter')))
+    )));
+  };
+  const updateBookingFields = () => {
+    const flight = state.flights.find(item => item.id === flightSel.value);
+    const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
+    const preferredClass = bookingClassSelect.value;
+    const isPrivate = aircraft?.aircraftType === 'Private';
+    bookingTypeField.hidden = !isPrivate;
+    if (!isPrivate) bookingTypeSelect.value = 'Seat';
+    const isCharter = isPrivate && bookingTypeSelect.value === 'Charter';
+    const cabinClasses = isPrivate ? [PRIVATE_CABIN_CLASS] : COMMERCIAL_CABIN_CLASSES;
+    const availableClasses = aircraft
+      ? cabinClasses.filter(cabinClass => Number(aircraft.seatConfiguration?.[cabinClass]?.seats) > 0)
+      : [];
+    bookingClassSelect.innerHTML = availableClasses.length
+      ? availableClasses.map(cabinClass => `<option value="${escapeHtml(cabinClass)}">${escapeHtml(cabinClass)}</option>`).join('')
+      : '<option value="">No seats configured</option>';
+    bookingClassSelect.value = availableClasses.includes(preferredClass) ? preferredClass : (availableClasses[0] || '');
+    if (isCharter) bookingClassSelect.value = PRIVATE_CABIN_CLASS;
+    bookingClassSelect.disabled = isCharter || availableClasses.length === 0;
+    bookingClassField.hidden = isCharter;
+    bookingSeatField.hidden = isCharter;
+    bookingSeatInput.disabled = isCharter;
+    bookingSeatInput.required = !isCharter;
+    if (isCharter) bookingSeatInput.value = '';
+    const bookingType = isCharter ? 'Charter' : 'Seat';
+    const existing = state.bookings.find(item => item.id === editingBookingId);
+    const keepsHistoricalPrice = existing &&
+      existing.flight === flight?.id &&
+      (existing.bookingType || 'Seat') === bookingType &&
+      existing.cls === bookingClassSelect.value &&
+      Number.isFinite(Number(existing.price));
+    const price = keepsHistoricalPrice
+      ? Number(existing.price)
+      : getConfiguredBookingPrice(aircraft, bookingType, bookingClassSelect.value);
+    bookingPriceInput.value = price == null ? '' : price.toFixed(2);
+    bookingPriceNote.textContent = keepsHistoricalPrice
+      ? 'Stored booking price; it is retained unless the flight, booking type, or class changes.'
+      : isCharter
+        ? "Calculated from the aircraft's whole-aircraft charter price."
+        : price == null
+          ? 'No fare is configured for this cabin.'
+          : `Calculated from the aircraft's ${bookingClassSelect.value} fare per seat.`;
   };
   const openBookingEditor = bookingId => {
     const booking = bookingId ? state.bookings.find(item => item.id === bookingId) : null;
@@ -1248,15 +1456,27 @@ function renderBookings() {
     if (booking) {
       form.elements.passenger.value = booking.passenger;
       flightSel.value = booking.flight;
-      form.elements.seat.value = booking.seat;
-      form.elements.cls.value = booking.cls;
-      form.elements.price.value = booking.price;
+      bookingTypeSelect.value = booking.bookingType || 'Seat';
+      bookingSeatInput.value = booking.bookingType === 'Charter' ? '' : booking.seat;
+      bookingClassSelect.value = booking.cls;
     }
+    updateBookingFields();
     updateCapacityNote();
     document.getElementById('booking-dialog').showModal();
   };
   body.querySelectorAll('[data-edit-booking]').forEach(button => button.onclick = () => openBookingEditor(button.dataset.editBooking));
-  flightSel.onchange = updateCapacityNote;
+  flightSel.onchange = () => {
+    updateBookingFields();
+    updateCapacityNote();
+  };
+  bookingTypeSelect.onchange = () => {
+    updateBookingFields();
+    updateCapacityNote();
+  };
+  bookingClassSelect.onchange = () => {
+    updateBookingFields();
+    updateCapacityNote();
+  };
   const addBookingButton = document.getElementById('add-booking');
   addBookingButton.disabled = bookableFlights.length === 0;
   addBookingButton.title = bookableFlights.length ? '' : 'Add a non-cancelled flight with an aircraft that has capacity first.';
@@ -1267,9 +1487,13 @@ function renderBookings() {
     const existing = state.bookings.find(item => item.id === editingBookingId);
     const flight = state.flights.find(item => item.id === v.flight);
     const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
+    const bookingType = v.bookingType || 'Seat';
+    const isCharter = bookingType === 'Charter';
+    const cabinClass = isCharter ? PRIVATE_CABIN_CLASS : v.cls;
     const canKeepFlight = existing?.flight === v.flight;
-    const isBookable = getBookableFlights(state.flights, state.aircraft).some(item => item.id === v.flight);
-    const booked = state.bookings.filter(booking => booking.flight === v.flight && booking.id !== editingBookingId).length;
+    const isBookable = getBookableFlights(state.flights, state.aircraft, state.bookings).some(item => item.id === v.flight);
+    const otherBookings = state.bookings.filter(booking => booking.flight === v.flight && booking.id !== editingBookingId);
+    const seatBookings = otherBookings.filter(booking => booking.bookingType !== 'Charter');
     const capacity = Number(aircraft?.capacity);
     if (!flight || !aircraft || !Number.isFinite(capacity) || capacity <= 0 || (!isBookable && !canKeepFlight)) {
       e.preventDefault();
@@ -1277,23 +1501,60 @@ function renderBookings() {
       capacityNote.classList.add('capacity-full');
       return;
     }
-    if (!canKeepFlight && booked >= capacity) {
+    if (isCharter && aircraft.aircraftType !== 'Private') {
       e.preventDefault();
-      capacityNote.textContent = 'This flight is full. Choose another flight.';
+      capacityNote.textContent = 'Whole-aircraft charters are available only for private aircraft.';
       capacityNote.classList.add('capacity-full');
       return;
     }
-    if (findSeatConflict(state.bookings, v.flight, v.seat, editingBookingId)) {
+    if (isCharter && otherBookings.length > 0) {
       e.preventDefault();
-      capacityNote.textContent = `Seat ${v.seat} is already assigned on this flight.`;
+      capacityNote.textContent = 'A whole-aircraft charter requires an otherwise empty flight.';
+      capacityNote.classList.add('capacity-full');
+      return;
+    }
+    if (!isCharter && otherBookings.some(booking => booking.bookingType === 'Charter')) {
+      e.preventDefault();
+      capacityNote.textContent = 'This flight is already reserved as a whole-aircraft charter.';
+      capacityNote.classList.add('capacity-full');
+      return;
+    }
+    const classCapacity = Number(aircraft.seatConfiguration?.[cabinClass]?.seats || 0);
+    const bookedInClass = seatBookings.filter(booking => booking.cls === cabinClass).length;
+    if (!isCharter && (seatBookings.length >= capacity || classCapacity <= bookedInClass)) {
+      e.preventDefault();
+      capacityNote.textContent = classCapacity <= bookedInClass
+        ? `No ${cabinClass} seats remain on this aircraft.`
+        : 'This flight is full. Choose another flight.';
+      capacityNote.classList.add('capacity-full');
+      return;
+    }
+    const seat = isCharter ? 'Whole aircraft' : String(v.seat || '').trim().toUpperCase();
+    if (!isCharter && findSeatConflict(state.bookings, v.flight, seat, editingBookingId)) {
+      e.preventDefault();
+      capacityNote.textContent = `Seat ${seat} is already assigned on this flight.`;
+      capacityNote.classList.add('capacity-full');
+      return;
+    }
+    const keepsHistoricalPrice = existing &&
+      existing.flight === v.flight &&
+      (existing.bookingType || 'Seat') === bookingType &&
+      existing.cls === cabinClass &&
+      Number.isFinite(Number(existing.price));
+    const price = keepsHistoricalPrice
+      ? Number(existing.price)
+      : getConfiguredBookingPrice(aircraft, bookingType, cabinClass);
+    if (price == null) {
+      e.preventDefault();
+      capacityNote.textContent = 'No valid fare is configured for this aircraft and booking type.';
       capacityNote.classList.add('capacity-full');
       return;
     }
     if (existing) {
-      Object.assign(existing, { passenger: v.passenger, flight: v.flight, seat: v.seat.trim().toUpperCase(), cls: v.cls, price: Number(v.price) });
+      Object.assign(existing, { passenger: v.passenger, flight: v.flight, seat, cls: cabinClass, price, bookingType });
       logActivity(`Booking for ${v.passenger} updated`);
     } else {
-      state.bookings.push({ id: uid(), passenger: v.passenger, flight: v.flight, seat: v.seat.trim().toUpperCase(), cls: v.cls, price: Number(v.price) });
+      state.bookings.push({ id: uid(), passenger: v.passenger, flight: v.flight, seat, cls: cabinClass, price, bookingType });
       logActivity('Booking for ' + v.passenger);
     }
     saveData();

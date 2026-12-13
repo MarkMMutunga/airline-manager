@@ -14,13 +14,21 @@ The application provides an operational view of a small airline demo environment
 - **Airport weather**: Current weather from Open-Meteo and operational weather alerts.
 - **Flight management**: Editable schedules and statuses, automatic departure/arrival transitions based on the schedule, arrival estimates, progress, active-aircraft availability checks, and overlapping schedule validation.
 - **Crew management**: Editable crew profiles, flight assignment/reassignment with overlap conflict protection, and duty-hour review indicators.
-- **Aircraft management**: Update fleet status, complete maintenance directly from the aircraft table, and track service intervals separately from lifetime flight hours.
-- **Route analytics**: Editable routes that preserve linked flights, plus flight counts, bookings, revenue, load factor, and full-flight revenue forecast.
-- **Booking controls**: Editable bookings, per-flight unique seat assignments, cabin-class revenue analytics, load-factor summaries, overbooking protection, and guards against flights without an aircraft or available capacity.
+- **Aircraft management**: Configure commercial or private aircraft, allocate seats by cabin, set per-seat fares, and track private whole-aircraft charter prices. Update fleet status, complete maintenance directly from the aircraft table, and track service intervals separately from lifetime flight hours.
+- **Route analytics**: Editable routes that preserve linked flights, plus status-aware flight counts, bookings, revenue, load factor, and fare-configuration-based revenue forecasts.
+- **Booking controls**: Editable bookings with calculated, read-only fares; per-flight and per-cabin inventory limits; unique seat assignments; private seat sales or exclusive whole-aircraft charters; and cabin revenue/load summaries.
 - **Authentication (optional)**: Supabase email sign-in, account creation, session restoration, and sign-out.
 - **Cloud sync (optional)**: User-scoped Supabase persistence after schema installation, with localStorage fallback.
 - **Exports**: Complete JSON backup, Flights CSV, and Bookings CSV.
 - **UI**: Light/dark themes with saved preference, responsive layout, and branded SVG favicon.
+
+### Aircraft fares and private charter
+
+Commercial aircraft store seat counts and fixed per-seat fares for Economy, Business, and First. Total aircraft capacity is calculated from those cabin allocations, and new bookings use the selected aircraft's configured fare. A booking retains its saved price when edited without changing its flight, booking type, or cabin; changing one of those pricing inputs recalculates the fare.
+
+Private aircraft use a single Private cabin with a per-seat fare and can also be booked as an exclusive whole-aircraft charter at the configured charter price. A charter cannot share a flight with seat bookings, and seat sales are unavailable once a charter is booked. This is a practical demo model: commercial fares are commonly route-, date-, and demand-sensitive ([IATA retailing](https://www.iata.org/en/programs/airline-distribution/retailing/)), while actual private charter pricing is typically itinerary- and operation-specific ([Air Charter Service](https://www.aircharterservice.com/about-us/news-features/blog/how-much-does-it-cost-to-charter-a-private-jet)).
+
+Existing aircraft without cabin data are migrated locally using a default 75/20/5 commercial seat split and demo fares; a private aircraft gets one Private cabin and default seat/charter prices. Existing booking prices remain stored as historical snapshots.
 
 ## Technology Stack
 
@@ -90,7 +98,7 @@ Cloud persistence is optional and requires the database schema to be installed:
 
 1. Open the Supabase project SQL Editor.
 2. Run the contents of `supabase-schema.sql`.
-3. Keep Row Level Security enabled on every table. Re-run the schema after upgrading; it adds the flight timestamp and aircraft service-tracking columns needed by the updated app.
+3. Keep Row Level Security enabled on every table. Re-run the schema after upgrading; it adds flight timestamps, aircraft service/cabin configuration, and booking-type columns needed by the updated app.
 4. Sign in to Skyline Ops with a configured Supabase user.
 
 Behavior after setup:
@@ -133,7 +141,7 @@ Use the download/export control in the header to generate:
 
 ## Testing
 
-The repository includes dependency-free Node.js tests for scheduling, aircraft service intervals, booking capacity, seat assignments, and other operational rules.
+The repository includes dependency-free Node.js tests for scheduling, aircraft configuration and fares, private charter exclusivity, route analytics, crew assignment rules, aircraft service intervals, booking capacity, and seat assignments.
 
 Run tests:
 

@@ -207,15 +207,36 @@
       <button id="add-aircraft">+ Add Aircraft</button>
     </div>
     <table>
-      <thead><tr><th>Tail #</th><th>Model</th><th>Capacity</th><th>Status</th><th>Flight hours / service</th><th>Utilization</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Tail #</th><th>Model</th><th>Type</th><th>Capacity</th><th>Status</th><th>Flight hours / service</th><th>Utilization</th><th>Actions</th></tr></thead>
       <tbody id="aircraft-body"></tbody>
     </table>
     <dialog id="aircraft-dialog">
       <form id="aircraft-form" method="dialog">
-        <h3>Add Aircraft</h3>
+        <h3 id="aircraft-dialog-title">Add Aircraft</h3>
         <label>Tail #<input name="tail" required></label>
         <label>Model<input name="model" required></label>
-        <label>Capacity<input name="capacity" type="number" min="1" required></label>
+        <label>Aircraft Type<select name="aircraftType" id="aircraft-type"><option>Commercial</option><option>Private</option></select></label>
+        <fieldset id="aircraft-commercial-config">
+          <legend>Commercial cabin plan</legend>
+          <div class="cabin-config-grid">
+            <label>Economy seats<input name="economySeats" type="number" min="0" step="1" value="0" required></label>
+            <label>Economy fare per seat ($)<input name="economyPrice" type="number" min="0" step="0.01" value="450" required></label>
+            <label>Business seats<input name="businessSeats" type="number" min="0" step="1" value="0" required></label>
+            <label>Business fare per seat ($)<input name="businessPrice" type="number" min="0" step="0.01" value="1200" required></label>
+            <label>First seats<input name="firstSeats" type="number" min="0" step="1" value="0" required></label>
+            <label>First fare per seat ($)<input name="firstPrice" type="number" min="0" step="0.01" value="2500" required></label>
+          </div>
+        </fieldset>
+        <fieldset id="aircraft-private-config" disabled hidden>
+          <legend>Private aircraft</legend>
+          <div class="cabin-config-grid">
+            <label>Private seats<input name="privateSeats" type="number" min="1" step="1" value="1" required></label>
+            <label>Fare per private seat ($)<input name="privatePrice" type="number" min="0.01" step="0.01" value="1500" required></label>
+            <label>Whole-aircraft charter price ($)<input name="charterPrice" type="number" min="0.01" step="0.01" value="12000" required></label>
+          </div>
+        </fieldset>
+        <p class="aircraft-config-summary">Total passenger seats: <strong id="aircraft-total-capacity">0</strong></p>
+        <small id="aircraft-config-note" class="aircraft-config-note" aria-live="polite">Fares are configured per aircraft. Private aircraft can be sold by seat or chartered as a whole; a charter occupies the entire flight.</small>
         <label>Status<select name="status"><option>Active</option><option>Maintenance</option><option>Grounded</option></select></label>
         <label>Flight Hours<input name="hours" type="number" min="0" value="0"></label>
         <div class="dialog-actions">
@@ -244,6 +265,7 @@
         <label>Role<select name="role"><option>Pilot</option><option>Co-Pilot</option><option>Flight Attendant</option><option>Engineer</option></select></label>
         <label>Status<select name="status"><option>Available</option><option>On Duty</option><option>Off Duty</option></select></label>
         <label>Flight Hours<input name="hours" type="number" min="0" value="0"></label>
+        <p id="crew-validation-note" class="assignment-note" aria-live="polite"></p>
         <div class="dialog-actions">
           <button value="cancel" formnovalidate>Cancel</button>
           <button id="crew-save" value="default">Save</button>
@@ -308,9 +330,11 @@
         <label>Passenger<input name="passenger" required></label>
         <label>Flight<select name="flight" id="booking-flight" required></select></label>
         <p id="booking-capacity-note" class="booking-capacity-note" aria-live="polite"></p>
-        <label>Seat<input name="seat" required></label>
-        <label>Class<select name="cls"><option>Economy</option><option>Business</option><option>First</option></select></label>
-        <label>Price<input name="price" type="number" min="0" required></label>
+        <label id="booking-type-field">Booking type<select name="bookingType" id="booking-type"><option value="Seat">Seat booking</option><option value="Charter">Whole-aircraft charter</option></select></label>
+        <label id="booking-seat-field">Seat<input name="seat" id="booking-seat" required></label>
+        <label id="booking-class-field">Class<select name="cls" id="booking-class"></select></label>
+        <label>Price ($)<input name="price" id="booking-price" type="number" min="0" step="0.01" readonly required></label>
+        <small id="booking-price-note" class="booking-price-note">Price is calculated from the aircraft's configured fare.</small>
         <div class="dialog-actions">
           <button value="cancel" formnovalidate>Cancel</button>
           <button id="booking-save" value="default">Save</button>

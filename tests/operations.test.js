@@ -7,10 +7,17 @@ const {
   removeRoute,
   planCloudSync,
   getSchedulableAircraft,
+  getAircraftCapacity,
+  validateAircraftConfiguration,
+  getAircraftBookingConflict,
+  normalizeAircraftConfiguration,
   getAircraftServiceInfo,
   setAircraftStatus,
   completeAircraftService,
   getBookableFlights,
+  getConfiguredBookingPrice,
+  getCrewAssignmentError,
+  getRouteAnalytics,
   findSeatConflict,
   isCancelSubmission,
   flightDurationMs,
@@ -96,6 +103,94 @@ test('only active aircraft can be assigned to new flights', () => {
   const aircraft = [{ id: 'a1', status: 'Active' }, { id: 'a2', status: 'Maintenance' }];
   assert.deepEqual(getSchedulableAircraft(aircraft), [aircraft[0]]);
   assert.deepEqual(getSchedulableAircraft([]), []);
+});
+
+test('legacy aircraft receive cabin defaults that preserve their total seat capacity', () => {
+  const aircraft = normalizeAircraftConfiguration({ id: 'a1', tail: 'N123', capacity: 100, status: 'Active', hours: 10 });
+  assert.equal(aircraft.aircraftType, 'Commercial');
+  assert.equal(getAircraftCapacity(aircraft.seatConfiguration), 100);
+  assert.deepEqual(aircraft.seatConfiguration, {
+    Economy: { seats: 75, price: 450 },
+    Business: { seats: 20, price: 1200 },
+    First: { seats: 5, price: 2500 }
+  });
+  assert.equal(validateAircraftConfiguration('Private', { Private: { seats: 8, price: 1500 } }, 12000), null);
+});
+
+test('aircraft seat configuration cannot invalidate existing bookings', () => {
+  const flights = [{ id: 'f1', aircraft: 'a1' }];
+  const bookings = [
+    { id: 'b1', flight: 'f1', cls: 'Economy', bookingType: 'Seat' },
+    { id: 'b2', flight: 'f1', cls: 'Economy', bookingType: 'Seat' }
+  ];
+  assert.equal(getAircraftBookingConflict('a1', 'Commercial', { Economy: { seats: 1 } }, flights, bookings).id, 'f1');
+  assert.equal(getAircraftBookingConflict('a1', 'Commercial', { Economy: { seats: 2 } }, flights, bookings), null);
+  assert.equal(getAircraftBookingConflict('a1', 'Private', { Private: { seats: 2 } }, flights, bookings).id, 'f1');
+  const charter = [{ id: 'charter', flight: 'f1', bookingType: 'Charter' }];
+  assert.equal(getAircraftBookingConflict('a1', 'Private', { Private: { seats: 2 } }, flights, charter), null);
+  assert.equal(getAircraftBookingConflict('a1', 'Commercial', { Economy: { seats: 2 } }, flights, charter).id, 'f1');
+});
+
+test('configured fares are authoritative and charters remove flights from seat sales', () => {
+  const aircraft = normalizeAircraftConfiguration({
+    id: 'a1',
+    capacity: 20,
+    status: 'Active',
+    aircraftType: 'Private',
+    seatConfiguration: { Private: { seats: 20, price: 1800 } },
+    charterPrice: 15000
+  });
+  assert.equal(getConfiguredBookingPrice(aircraft, 'Seat', 'Private'), 1800);
+  assert.equal(getConfiguredBookingPrice(aircraft, 'Charter', 'Private'), 15000);
+  assert.equal(getConfiguredBookingPrice(aircraft, 'Seat', 'Economy'), null);
+  const flights = [{ id: 'f1', aircraft: 'a1', status: 'Scheduled' }];
+  assert.deepEqual(getBookableFlights(flights, [aircraft], [{ flight: 'f1', bookingType: 'Charter' }]), []);
+});
+
+test('route analytics exclude cancelled flights and inactive unflown capacity', () => {
+  const flights = [
+    { id: 'f1', route: 'r1', aircraft: 'a1', status: 'Scheduled' },
+    { id: 'f2', route: 'r1', aircraft: 'a2', status: 'Arrived' },
+    { id: 'f3', route: 'r1', aircraft: 'a3', status: 'Cancelled' }
+  ];
+  const aircraft = [
+    { id: 'a1', status: 'Grounded', capacity: 100, aircraftType: 'Commercial', seatConfiguration: { Economy: { seats: 100, price: 200 } } },
+    { id: 'a2', status: 'Maintenance', capacity: 50, aircraftType: 'Commercial', seatConfiguration: { Economy: { seats: 50, price: 300 } } },
+    { id: 'a3', status: 'Active', capacity: 20, aircraftType: 'Commercial', seatConfiguration: { Economy: { seats: 20, price: 100 } } }
+  ];
+  const bookings = [
+    { id: 'b1', flight: 'f1', price: 200 },
+    { id: 'b2', flight: 'f2', price: 300 },
+    { id: 'b3', flight: 'f3', price: 100 }
+  ];
+  assert.deepEqual(getRouteAnalytics('r1', flights, aircraft, bookings), {
+    flights: 2,
+    bookings: 2,
+    revenue: 500,
+    capacity: 50,
+    loadFactor: 2,
+    forecast: 0
+  });
+});
+
+test('route forecasts use configured fares for active unflown aircraft', () => {
+  const flights = [
+    { id: 'f1', route: 'r1', aircraft: 'a1', status: 'Scheduled' },
+    { id: 'f2', route: 'r1', aircraft: 'a2', status: 'Scheduled' },
+    { id: 'f3', route: 'r1', aircraft: 'a3', status: 'Departed' }
+  ];
+  const aircraft = [
+    { id: 'a1', status: 'Active', capacity: 3, aircraftType: 'Commercial', seatConfiguration: { Economy: { seats: 2, price: 100 }, First: { seats: 1, price: 500 } } },
+    { id: 'a2', status: 'Active', capacity: 3, aircraftType: 'Private', seatConfiguration: { Private: { seats: 3, price: 300 } }, charterPrice: 2000 },
+    { id: 'a3', status: 'Grounded', capacity: 10, aircraftType: 'Commercial', seatConfiguration: { Economy: { seats: 10, price: 100 } } }
+  ];
+  assert.equal(getRouteAnalytics('r1', flights, aircraft, []).forecast, 2700);
+});
+
+test('off-duty crew can be unassigned but not assigned to a flight', () => {
+  const crew = { id: 'c1', name: 'Taylor', status: 'Off Duty' };
+  assert.equal(getCrewAssignmentError(crew, 'f1'), 'Off Duty crew members cannot be assigned to flights.');
+  assert.equal(getCrewAssignmentError(crew, ''), null);
 });
 
 test('completing aircraft maintenance records service without resetting lifetime hours', () => {
