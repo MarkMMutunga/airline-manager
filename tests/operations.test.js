@@ -11,6 +11,7 @@ const {
   setAircraftStatus,
   completeAircraftService,
   getBookableFlights,
+  findSeatConflict,
   isCancelSubmission,
   flightDurationMs,
   getFlightArrivalTime,
@@ -126,17 +127,32 @@ test('returning aircraft to active service resets the service interval', () => {
   assert.equal(setAircraftStatus(aircraft, 'Active'), null);
 });
 
-test('booking options require a non-cancelled flight with positive aircraft capacity', () => {
+test('booking options require a non-cancelled flight with active aircraft capacity', () => {
   const flights = [
     { id: 'f1', aircraft: 'a1', status: 'Scheduled' },
     { id: 'f2', aircraft: 'a2', status: 'Scheduled' },
     { id: 'f3', aircraft: 'a1', status: 'Cancelled' },
     { id: 'f4', aircraft: 'missing', status: 'Scheduled' },
-    { id: 'f5', aircraft: 'a1', status: 'Arrived' }
+    { id: 'f5', aircraft: 'a1', status: 'Arrived' },
+    { id: 'f6', aircraft: 'a3', status: 'Scheduled' }
   ];
-  const aircraft = [{ id: 'a1', capacity: 100 }, { id: 'a2', capacity: 0 }];
+  const aircraft = [
+    { id: 'a1', capacity: 100, status: 'Active' },
+    { id: 'a2', capacity: 0, status: 'Active' },
+    { id: 'a3', capacity: 100, status: 'Maintenance' }
+  ];
   assert.deepEqual(getBookableFlights(flights, aircraft), [flights[0]]);
   assert.deepEqual(getBookableFlights(flights, []), []);
+});
+
+test('seat assignments are unique per flight and may be edited in place', () => {
+  const bookings = [
+    { id: 'b1', flight: 'f1', seat: '12A' },
+    { id: 'b2', flight: 'f2', seat: '12A' }
+  ];
+  assert.equal(findSeatConflict(bookings, 'f1', ' 12a ').id, 'b1');
+  assert.equal(findSeatConflict(bookings, 'f1', '12A', 'b1'), null);
+  assert.equal(findSeatConflict(bookings, 'f2', '12A', 'b1').id, 'b2');
 });
 
 test('dialog cancel submissions are distinguishable from saves', () => {

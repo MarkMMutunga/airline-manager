@@ -239,14 +239,14 @@
     </table>
     <dialog id="crew-dialog">
       <form id="crew-form" method="dialog">
-        <h3>Add Crew Member</h3>
+        <h3 id="crew-dialog-title">Add Crew Member</h3>
         <label>Name<input name="name" required></label>
         <label>Role<select name="role"><option>Pilot</option><option>Co-Pilot</option><option>Flight Attendant</option><option>Engineer</option></select></label>
         <label>Status<select name="status"><option>Available</option><option>On Duty</option><option>Off Duty</option></select></label>
         <label>Flight Hours<input name="hours" type="number" min="0" value="0"></label>
         <div class="dialog-actions">
           <button value="cancel" formnovalidate>Cancel</button>
-          <button value="default">Save</button>
+          <button id="crew-save" value="default">Save</button>
         </div>
       </form>
     </dialog>
@@ -277,14 +277,14 @@
     </table>
     <dialog id="route-dialog">
       <form id="route-form" method="dialog">
-        <h3>Add Route</h3>
+        <h3 id="route-dialog-title">Add Route</h3>
         <label>Code<input name="code" required></label>
         <label>Origin<input name="origin" required></label>
         <label>Destination<input name="dest" required></label>
         <label>Distance (km)<input name="distance" type="number" min="1" required></label>
         <div class="dialog-actions">
           <button value="cancel" formnovalidate>Cancel</button>
-          <button value="default">Save</button>
+          <button id="route-save" value="default">Save</button>
         </div>
       </form>
     </dialog>
@@ -304,7 +304,7 @@
     </table>
     <dialog id="booking-dialog">
       <form id="booking-form" method="dialog">
-        <h3>Add Booking</h3>
+        <h3 id="booking-dialog-title">Add Booking</h3>
         <label>Passenger<input name="passenger" required></label>
         <label>Flight<select name="flight" id="booking-flight" required></select></label>
         <p id="booking-capacity-note" class="booking-capacity-note" aria-live="polite"></p>
@@ -313,7 +313,7 @@
         <label>Price<input name="price" type="number" min="0" required></label>
         <div class="dialog-actions">
           <button value="cancel" formnovalidate>Cancel</button>
-          <button value="default">Save</button>
+          <button id="booking-save" value="default">Save</button>
         </div>
       </form>
     </dialog>

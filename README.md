@@ -13,10 +13,10 @@ The application provides an operational view of a small airline demo environment
 - **Live airspace context**: Nearby OpenSky aircraft count and sampled markers, with bounded-area requests, shared four-minute polling, stale-data indication, and graceful fallback when the public endpoint is unavailable. These public-airspace aircraft are separate from the app's scheduled route simulation.
 - **Airport weather**: Current weather from Open-Meteo and operational weather alerts.
 - **Flight management**: Editable schedules and statuses, automatic departure/arrival transitions based on the schedule, arrival estimates, progress, active-aircraft availability checks, and overlapping schedule validation.
-- **Crew management**: Flight assignment/reassignment with overlap conflict protection and duty-hour review indicators.
+- **Crew management**: Editable crew profiles, flight assignment/reassignment with overlap conflict protection, and duty-hour review indicators.
 - **Aircraft management**: Update fleet status, complete maintenance directly from the aircraft table, and track service intervals separately from lifetime flight hours.
-- **Route analytics**: Flights, bookings, revenue, load factor, and full-flight revenue forecast by route.
-- **Booking controls**: Cabin-class revenue analytics, load-factor summaries, overbooking protection, and guards against flights without an aircraft or available capacity.
+- **Route analytics**: Editable routes that preserve linked flights, plus flight counts, bookings, revenue, load factor, and full-flight revenue forecast.
+- **Booking controls**: Editable bookings, per-flight unique seat assignments, cabin-class revenue analytics, load-factor summaries, overbooking protection, and guards against flights without an aircraft or available capacity.
 - **Authentication (optional)**: Supabase email sign-in, account creation, session restoration, and sign-out.
 - **Cloud sync (optional)**: User-scoped Supabase persistence after schema installation, with localStorage fallback.
 - **Exports**: Complete JSON backup, Flights CSV, and Bookings CSV.
@@ -133,7 +133,7 @@ Use the download/export control in the header to generate:
 
 ## Testing
 
-The repository includes dependency-free Node.js tests for core operational rules (scheduling and load-factor behavior).
+The repository includes dependency-free Node.js tests for scheduling, aircraft service intervals, booking capacity, seat assignments, and other operational rules.
 
 Run tests:
 

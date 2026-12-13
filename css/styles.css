@@ -66,7 +66,7 @@ th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155;
 th { background: #0f172a; color: #94a3b8; }
 tr:last-child td { border-bottom: none; }
 .actions button { background: #ef4444; color: #fff; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 12px; }
-.actions button[data-edit-flight] { background: var(--teal); }
+.actions button[data-edit-flight], .actions button[data-edit-crew], .actions button[data-edit-route], .actions button[data-edit-booking] { background: var(--teal); color: #fff; }
 .flight-status-control { display: flex; align-items: center; gap: 5px; margin-top: 6px; }
 .flight-status-control select { max-width: 115px; padding: 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font-size: 11px; }
 .flight-status-control button { padding: 4px 7px; border: 0; border-radius: 5px; background: var(--teal); color: #fff; font: 600 10px "Space Grotesk", sans-serif; cursor: pointer; }

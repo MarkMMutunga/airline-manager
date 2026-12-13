@@ -13,6 +13,7 @@ const {
   setAircraftStatus,
   completeAircraftService,
   getBookableFlights,
+  findSeatConflict,
   isCancelSubmission,
   flightDurationMs,
   getFlightArrivalTime,
@@ -997,22 +998,47 @@ function renderAircraft() {
 
 function renderCrew() {
   const body = document.getElementById('crew-body');
+  let editingCrewId = null;
   body.innerHTML = state.crew.map(c => `<tr>
     <td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.role)}</td>
     <td><span class="status ${escapeHtml(c.status.replace(' ', ''))}">${escapeHtml(c.status)}</span></td>
     <td>${Number(c.hours).toLocaleString()}</td>
     <td>${c.flight ? escapeHtml(state.flights.find(flight => flight.id === c.flight)?.number || 'Unknown flight') : '<span class="unassigned">Unassigned</span>'}</td>
-    <td class="actions"><button data-assign="${escapeHtml(c.id)}">Assign</button><button data-del="${escapeHtml(c.id)}">Delete</button></td>
+    <td class="actions"><button data-edit-crew="${escapeHtml(c.id)}">Edit</button><button data-assign="${escapeHtml(c.id)}">Assign</button><button data-del="${escapeHtml(c.id)}">Delete</button></td>
   </tr>`).join('');
   body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.crew = state.crew.filter(x => x.id !== b.dataset.del); saveData(); renderCrew(); });
   body.querySelectorAll('[data-assign]').forEach(button => button.onclick = () => openCrewAssignment(button.dataset.assign));
-  document.getElementById('add-crew').onclick = () => document.getElementById('crew-dialog').showModal();
   const form = document.getElementById('crew-form');
+  const dialogTitle = document.getElementById('crew-dialog-title');
+  const saveButton = document.getElementById('crew-save');
+  const openCrewEditor = crewId => {
+    const crew = crewId ? state.crew.find(item => item.id === crewId) : null;
+    if (crewId && !crew) return;
+    editingCrewId = crew?.id || null;
+    form.reset();
+    dialogTitle.textContent = crew ? `Edit ${crew.name}` : 'Add Crew Member';
+    saveButton.textContent = crew ? 'Save Changes' : 'Add Crew Member';
+    if (crew) {
+      form.elements.name.value = crew.name;
+      form.elements.role.value = crew.role;
+      form.elements.status.value = crew.status;
+      form.elements.hours.value = crew.hours;
+    }
+    document.getElementById('crew-dialog').showModal();
+  };
+  body.querySelectorAll('[data-edit-crew]').forEach(button => button.onclick = () => openCrewEditor(button.dataset.editCrew));
+  document.getElementById('add-crew').onclick = () => openCrewEditor();
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
     if (isCancelSubmission(e)) return;
-    state.crew.push({ id: uid(), name: v.name, role: v.role, status: v.status, hours: Number(v.hours) });
-    logActivity('Crew member ' + v.name + ' added');
+    const crew = state.crew.find(item => item.id === editingCrewId);
+    if (crew) {
+      Object.assign(crew, { name: v.name, role: v.role, status: v.status, hours: Number(v.hours) });
+      logActivity(`Crew member ${v.name} updated`);
+    } else {
+      state.crew.push({ id: uid(), name: v.name, role: v.role, status: v.status, hours: Number(v.hours) });
+      logActivity('Crew member ' + v.name + ' added');
+    }
     saveData();
     renderCrew();
   };
@@ -1090,6 +1116,7 @@ function openCrewAssignment(crewId) {
 
 function renderRoutes() {
   const body = document.getElementById('routes-body');
+  let editingRouteId = null;
   body.innerHTML = state.routes.map(r => {
     const routeFlights = state.flights.filter(flight => flight.route === r.id);
     const flightIds = new Set(routeFlights.map(flight => flight.id));
@@ -1102,7 +1129,7 @@ function renderRoutes() {
     return `<tr>
     <td><strong class="route-code">${escapeHtml(r.code)}</strong></td><td>${escapeHtml(r.origin)}</td><td>${escapeHtml(r.dest)}</td><td>${Number(r.distance).toLocaleString()}</td>
     <td><span class="route-metric">${routeFlights.length}</span></td><td><span class="route-metric">${routeBookings.length}</span></td><td><span class="route-load">${loadFactor}%</span></td><td><span class="route-revenue">${money(routeRevenue)}</span></td><td><span class="route-forecast">${fullFlightForecast ? money(Math.round(fullFlightForecast)) : '—'}</span></td>
-    <td class="actions"><button data-del="${escapeHtml(r.id)}">Delete</button></td>
+    <td class="actions"><button data-edit-route="${escapeHtml(r.id)}">Edit</button><button data-del="${escapeHtml(r.id)}">Delete</button></td>
   </tr>`;
   }).join('');
   body.querySelectorAll('[data-del]').forEach(button => button.onclick = () => {
@@ -1112,13 +1139,44 @@ function renderRoutes() {
     saveData();
     renderRoutes();
   });
-  document.getElementById('add-route').onclick = () => document.getElementById('route-dialog').showModal();
   const form = document.getElementById('route-form');
+  const dialogTitle = document.getElementById('route-dialog-title');
+  const saveButton = document.getElementById('route-save');
+  const openRouteEditor = routeId => {
+    const route = routeId ? state.routes.find(item => item.id === routeId) : null;
+    if (routeId && !route) return;
+    editingRouteId = route?.id || null;
+    form.reset();
+    dialogTitle.textContent = route ? `Edit Route ${route.code}` : 'Add Route';
+    saveButton.textContent = route ? 'Save Changes' : 'Add Route';
+    if (route) {
+      form.elements.code.value = route.code;
+      form.elements.origin.value = route.origin;
+      form.elements.dest.value = route.dest;
+      form.elements.distance.value = route.distance;
+    }
+    document.getElementById('route-dialog').showModal();
+  };
+  body.querySelectorAll('[data-edit-route]').forEach(button => button.onclick = () => openRouteEditor(button.dataset.editRoute));
+  document.getElementById('add-route').onclick = () => openRouteEditor();
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
     if (isCancelSubmission(e)) return;
-    state.routes.push({ id: uid(), code: v.code, origin: v.origin, dest: v.dest, distance: Number(v.distance) });
-    logActivity('Route ' + v.code + ' added');
+    const route = state.routes.find(item => item.id === editingRouteId);
+    if (route) {
+      const existingArrivals = new Map(state.flights
+        .filter(flight => flight.route === route.id && !flight.arrival)
+        .map(flight => [flight.id, getFlightArrivalTime(flight, route)]));
+      Object.assign(route, { code: v.code, origin: v.origin, dest: v.dest, distance: Number(v.distance) });
+      existingArrivals.forEach((arrival, flightId) => {
+        const flight = state.flights.find(item => item.id === flightId);
+        if (flight && Number.isFinite(arrival)) flight.arrival = new Date(arrival).toISOString();
+      });
+      logActivity(`Route ${v.code} updated; linked flights and existing arrival times were preserved`);
+    } else {
+      state.routes.push({ id: uid(), code: v.code, origin: v.origin, dest: v.dest, distance: Number(v.distance) });
+      logActivity('Route ' + v.code + ' added');
+    }
     saveData();
     renderRoutes();
   };
@@ -1127,64 +1185,117 @@ function renderRoutes() {
 function renderBookings() {
   const body = document.getElementById('bookings-body');
   const capacitySummary = document.getElementById('booking-capacity-summary');
+  const form = document.getElementById('booking-form');
+  const flightSel = document.getElementById('booking-flight');
+  const capacityNote = document.getElementById('booking-capacity-note');
+  const dialogTitle = document.getElementById('booking-dialog-title');
+  const saveButton = document.getElementById('booking-save');
+  const bookableFlights = getBookableFlights(state.flights, state.aircraft);
+  let editingBookingId = null;
+  const renderFlightOptions = booking => {
+    const options = bookableFlights.map(flight => `<option value="${escapeHtml(flight.id)}">${escapeHtml(flight.number)}</option>`);
+    const currentFlight = booking && state.flights.find(flight => flight.id === booking.flight);
+    if (currentFlight && !bookableFlights.some(flight => flight.id === currentFlight.id)) {
+      options.push(`<option value="${escapeHtml(currentFlight.id)}">${escapeHtml(currentFlight.number)} · existing booking</option>`);
+    }
+    flightSel.innerHTML = options.length
+      ? '<option value="" selected disabled>Choose a flight</option>' + options.join('')
+      : '<option value="" selected disabled>No flights with available aircraft</option>';
+  };
   body.innerHTML = state.bookings.map(b => {
     const f = state.flights.find(x => x.id === b.flight);
     return `<tr>
       <td>${escapeHtml(b.passenger)}</td><td>${escapeHtml(f ? f.number : '-')}</td><td>${escapeHtml(b.seat)}</td><td>${escapeHtml(b.cls)}</td><td>${money(b.price)}</td>
-      <td class="actions"><button data-del="${escapeHtml(b.id)}">Delete</button></td>
+      <td class="actions"><button data-edit-booking="${escapeHtml(b.id)}">Edit</button><button data-del="${escapeHtml(b.id)}">Delete</button></td>
     </tr>`;
   }).join('');
-  capacitySummary.innerHTML = state.flights.filter(flight => !['Cancelled', 'Arrived'].includes(flight.status)).map(flight => {
+  capacitySummary.innerHTML = bookableFlights.map(flight => {
     const aircraft = state.aircraft.find(item => item.id === flight.aircraft);
     const booked = state.bookings.filter(booking => booking.flight === flight.id).length;
     const capacity = aircraft?.capacity || 0;
     const loadFactor = capacity ? Math.min(100, Math.round((booked / capacity) * 100)) : 0;
     return `<div class="booking-capacity-card"><div><strong>${escapeHtml(flight.number)}</strong><span>${booked} / ${capacity || '—'} seats</span></div><i><b style="width: ${loadFactor}%"></b></i><small>${loadFactor}% load</small></div>`;
   }).join('') || '<div class="booking-capacity-empty">No active flights available.</div>';
-  body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { state.bookings = state.bookings.filter(x => x.id !== b.dataset.del); saveData(); renderBookings(); });
-  const flightSel = document.getElementById('booking-flight');
-  const bookableFlights = getBookableFlights(state.flights, state.aircraft);
-  flightSel.innerHTML = bookableFlights.length
-    ? '<option value="" selected disabled>Choose a flight</option>' + bookableFlights.map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.number)}</option>`).join('')
-    : '<option value="" selected disabled>No flights with available aircraft</option>';
-  const capacityNote = document.getElementById('booking-capacity-note');
+  body.querySelectorAll('[data-del]').forEach(button => button.onclick = () => {
+    const booking = state.bookings.find(item => item.id === button.dataset.del);
+    if (!booking) return;
+    state.bookings = state.bookings.filter(item => item.id !== booking.id);
+    logActivity(`Booking for ${booking.passenger} deleted`);
+    saveData();
+    renderBookings();
+  });
   const updateCapacityNote = () => {
     const flight = state.flights.find(item => item.id === flightSel.value);
     const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
-    const booked = state.bookings.filter(booking => booking.flight === flight?.id).length;
+    const booked = state.bookings.filter(booking => booking.flight === flight?.id && booking.id !== editingBookingId).length;
     const remaining = aircraft ? Math.max(0, aircraft.capacity - booked) : 0;
-    capacityNote.textContent = aircraft ? `${remaining} seat${remaining === 1 ? '' : 's'} remaining · ${booked} of ${aircraft.capacity} booked` : 'Aircraft capacity unavailable';
-    capacityNote.classList.toggle('capacity-full', Boolean(aircraft && remaining === 0));
+    capacityNote.textContent = !aircraft
+      ? 'Aircraft capacity unavailable'
+      : aircraft.status !== 'Active'
+        ? `Aircraft is ${aircraft.status.toLowerCase()}; new bookings are unavailable`
+        : `${remaining} seat${remaining === 1 ? '' : 's'} remaining · ${booked} of ${aircraft.capacity} booked`;
+    capacityNote.classList.toggle('capacity-full', Boolean(aircraft && (aircraft.status !== 'Active' || remaining === 0)));
   };
+  const openBookingEditor = bookingId => {
+    const booking = bookingId ? state.bookings.find(item => item.id === bookingId) : null;
+    if (bookingId && !booking) return;
+    editingBookingId = booking?.id || null;
+    form.reset();
+    renderFlightOptions(booking);
+    dialogTitle.textContent = booking ? `Edit booking for ${booking.passenger}` : 'Add Booking';
+    saveButton.textContent = booking ? 'Save Changes' : 'Add Booking';
+    saveButton.disabled = !booking && bookableFlights.length === 0;
+    if (booking) {
+      form.elements.passenger.value = booking.passenger;
+      flightSel.value = booking.flight;
+      form.elements.seat.value = booking.seat;
+      form.elements.cls.value = booking.cls;
+      form.elements.price.value = booking.price;
+    }
+    updateCapacityNote();
+    document.getElementById('booking-dialog').showModal();
+  };
+  body.querySelectorAll('[data-edit-booking]').forEach(button => button.onclick = () => openBookingEditor(button.dataset.editBooking));
   flightSel.onchange = updateCapacityNote;
-  updateCapacityNote();
   const addBookingButton = document.getElementById('add-booking');
   addBookingButton.disabled = bookableFlights.length === 0;
   addBookingButton.title = bookableFlights.length ? '' : 'Add a non-cancelled flight with an aircraft that has capacity first.';
-  addBookingButton.onclick = () => document.getElementById('booking-dialog').showModal();
-  const form = document.getElementById('booking-form');
-  form.querySelector('button[value="default"]').disabled = bookableFlights.length === 0;
+  addBookingButton.onclick = () => openBookingEditor();
   form.onsubmit = (e) => {
     const v = Object.fromEntries(new FormData(form));
     if (isCancelSubmission(e)) return;
+    const existing = state.bookings.find(item => item.id === editingBookingId);
     const flight = state.flights.find(item => item.id === v.flight);
     const aircraft = flight && state.aircraft.find(item => item.id === flight.aircraft);
-    const booked = state.bookings.filter(booking => booking.flight === v.flight).length;
+    const canKeepFlight = existing?.flight === v.flight;
+    const isBookable = getBookableFlights(state.flights, state.aircraft).some(item => item.id === v.flight);
+    const booked = state.bookings.filter(booking => booking.flight === v.flight && booking.id !== editingBookingId).length;
     const capacity = Number(aircraft?.capacity);
-    if (!flight || ['Cancelled', 'Arrived'].includes(flight.status) || !aircraft || !Number.isFinite(capacity) || capacity <= 0) {
+    if (!flight || !aircraft || !Number.isFinite(capacity) || capacity <= 0 || (!isBookable && !canKeepFlight)) {
       e.preventDefault();
       capacityNote.textContent = 'Choose a non-cancelled flight with an aircraft that has seat capacity.';
       capacityNote.classList.add('capacity-full');
       return;
     }
-    if (booked >= capacity) {
+    if (!canKeepFlight && booked >= capacity) {
       e.preventDefault();
       capacityNote.textContent = 'This flight is full. Choose another flight.';
       capacityNote.classList.add('capacity-full');
       return;
     }
-    state.bookings.push({ id: uid(), passenger: v.passenger, flight: v.flight, seat: v.seat, cls: v.cls, price: Number(v.price) });
-    logActivity('Booking for ' + v.passenger);
+    if (findSeatConflict(state.bookings, v.flight, v.seat, editingBookingId)) {
+      e.preventDefault();
+      capacityNote.textContent = `Seat ${v.seat} is already assigned on this flight.`;
+      capacityNote.classList.add('capacity-full');
+      return;
+    }
+    if (existing) {
+      Object.assign(existing, { passenger: v.passenger, flight: v.flight, seat: v.seat.trim().toUpperCase(), cls: v.cls, price: Number(v.price) });
+      logActivity(`Booking for ${v.passenger} updated`);
+    } else {
+      state.bookings.push({ id: uid(), passenger: v.passenger, flight: v.flight, seat: v.seat.trim().toUpperCase(), cls: v.cls, price: Number(v.price) });
+      logActivity('Booking for ' + v.passenger);
+    }
     saveData();
     renderBookings();
   };

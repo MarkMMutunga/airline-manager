@@ -85,8 +85,23 @@
   }
 
   function getBookableFlights(flights, aircraft) {
-    const capacityByAircraft = new Map(aircraft.map(item => [item.id, Number(item.capacity)]));
-    return flights.filter(flight => !['Cancelled', 'Arrived'].includes(flight.status) && capacityByAircraft.get(flight.aircraft) > 0);
+    const aircraftById = new Map(aircraft.map(item => [item.id, item]));
+    return flights.filter(flight => {
+      const assignedAircraft = aircraftById.get(flight.aircraft);
+      return !['Cancelled', 'Arrived'].includes(flight.status) &&
+        assignedAircraft?.status === 'Active' &&
+        Number(assignedAircraft.capacity) > 0;
+    });
+  }
+
+  function findSeatConflict(bookings, flightId, seat, excludeBookingId = null) {
+    const normalizedSeat = String(seat ?? '').trim().toUpperCase();
+    if (!normalizedSeat) return null;
+    return bookings.find(booking =>
+      booking.id !== excludeBookingId &&
+      booking.flight === flightId &&
+      String(booking.seat ?? '').trim().toUpperCase() === normalizedSeat
+    ) || null;
   }
 
   function isCancelSubmission(event) {
@@ -158,6 +173,7 @@
     setAircraftStatus,
     completeAircraftService,
     getBookableFlights,
+    findSeatConflict,
     isCancelSubmission,
     flightDurationMs,
     timestamp,
