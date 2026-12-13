@@ -336,10 +336,20 @@
         <section id="seat-map-panel" class="seat-map-panel" hidden>
           <div class="seat-map-heading"><strong id="seat-map-title">Cabin seat map</strong><span id="seat-map-availability"></span></div>
           <div class="seat-map-legend"><span><i class="seat-legend-available"></i>Available</span><span><i class="seat-legend-occupied"></i>Occupied</span><span><i class="seat-legend-selected"></i>Selected</span></div>
-          <div class="seat-map-shell">
-            <div class="seat-map-front">FRONT OF AIRCRAFT</div>
-            <div id="seat-map" class="seat-map-grid"></div>
-            <div class="seat-map-rear">REAR</div>
+          <div class="seat-map-toolbar">
+            <span id="seat-map-view-hint" hidden>Drag to orbit · scroll to zoom</span>
+            <div class="seat-map-view-toggle" role="group" aria-label="Cabin map view">
+              <button id="seat-map-2d" type="button" aria-pressed="true">2D</button>
+              <button id="seat-map-3d" type="button" aria-pressed="false">3D</button>
+              <button id="seat-map-reset-view" type="button" hidden>Reset</button>
+            </div>
+          </div>
+          <div id="seat-map-shell" class="seat-map-shell">
+            <div id="seat-map-scene" class="seat-map-scene">
+              <div class="seat-map-front">FRONT OF AIRCRAFT</div>
+              <div id="seat-map" class="seat-map-grid"></div>
+              <div class="seat-map-rear">REAR</div>
+            </div>
           </div>
         </section>
         <label>Price ($)<input name="price" id="booking-price" type="number" min="0" step="0.01" readonly required></label>

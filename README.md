@@ -30,7 +30,7 @@ Private aircraft use a single Private cabin with a per-seat fare and can also be
 
 Existing aircraft without cabin data are migrated locally using a default 75/20/5 commercial seat split and demo fares; a private aircraft gets one Private cabin and default seat/charter prices. Existing booking prices remain stored as historical snapshots.
 
-Seat bookings use an interactive 2D cabin map sized to the selected aircraft's configured cabin inventory. Occupied seats are shown as unavailable, and selecting a seat fills the booking form; aircraft-specific 3D layouts are not included because the demo does not store detailed seat coordinates or model assets.
+Seat bookings use interactive 2D and stylized 3D cabin views sized to the selected aircraft's configured cabin inventory. In 3D view, drag to orbit and scroll to zoom; occupied seats remain unavailable and selecting a seat fills the booking form. The 3D cabin is procedural rather than aircraft-specific because the demo does not store detailed seat coordinates or model assets.
 
 ## Technology Stack
 

@@ -1347,10 +1347,98 @@ function renderBookings() {
   const seatMapPanel = document.getElementById('seat-map-panel');
   const seatMapTitle = document.getElementById('seat-map-title');
   const seatMapAvailability = document.getElementById('seat-map-availability');
+  const seatMapViewHint = document.getElementById('seat-map-view-hint');
+  const seatMap2dButton = document.getElementById('seat-map-2d');
+  const seatMap3dButton = document.getElementById('seat-map-3d');
+  const seatMapResetButton = document.getElementById('seat-map-reset-view');
+  const seatMapShell = document.getElementById('seat-map-shell');
+  const seatMapScene = document.getElementById('seat-map-scene');
   const seatMapGrid = document.getElementById('seat-map');
   const bookableFlights = getBookableFlights(state.flights, state.aircraft, state.bookings);
   let editingBookingId = null;
   let seatMapContext = null;
+  let seatMap3dEnabled = true;
+  let seatMapDrag = null;
+  const seatMapCamera = { pitch: 38, yaw: 0, zoom: 0.96 };
+  const applySeatMapCamera = () => {
+    seatMapScene.style.setProperty('--seat-map-pitch', `${seatMapCamera.pitch}deg`);
+    seatMapScene.style.setProperty('--seat-map-yaw', `${seatMapCamera.yaw}deg`);
+    seatMapScene.style.setProperty('--seat-map-zoom', seatMapCamera.zoom);
+  };
+  const setSeatMapView = enabled => {
+    seatMap3dEnabled = enabled;
+    seatMapShell.classList.toggle('is-3d', enabled);
+    seatMap2dButton.setAttribute('aria-pressed', String(!enabled));
+    seatMap3dButton.setAttribute('aria-pressed', String(enabled));
+    seatMapViewHint.hidden = !enabled;
+    seatMapResetButton.hidden = !enabled;
+    if (!enabled) {
+      seatMapCamera.pitch = 38;
+      seatMapCamera.yaw = 0;
+      seatMapCamera.zoom = 0.96;
+      applySeatMapCamera();
+    }
+  };
+  const getSeatButtonAtPoint = (x, y) => {
+    let nearestSeat = null;
+    let nearestDistance = Infinity;
+    seatMapGrid.querySelectorAll('button[data-seat-id]').forEach(candidate => {
+      const bounds = candidate.getBoundingClientRect();
+      if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return;
+      const distance = Math.hypot(
+        x - (bounds.left + bounds.width / 2),
+        y - (bounds.top + bounds.height / 2)
+      );
+      if (distance < nearestDistance) {
+        nearestSeat = candidate;
+        nearestDistance = distance;
+      }
+    });
+    return nearestSeat;
+  };
+  const resetSeatMapCamera = () => {
+    seatMapCamera.pitch = 38;
+    seatMapCamera.yaw = 0;
+    seatMapCamera.zoom = 0.96;
+    applySeatMapCamera();
+  };
+  seatMap2dButton.onclick = () => setSeatMapView(false);
+  seatMap3dButton.onclick = () => setSeatMapView(true);
+  seatMapResetButton.onclick = resetSeatMapCamera;
+  seatMapShell.addEventListener('pointerdown', event => {
+    if (!seatMap3dEnabled || event.button !== 0 ||
+      event.target.closest('button[data-seat-id]') ||
+      getSeatButtonAtPoint(event.clientX, event.clientY)) return;
+    seatMapDrag = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      pitch: seatMapCamera.pitch,
+      yaw: seatMapCamera.yaw
+    };
+    seatMapShell.setPointerCapture(event.pointerId);
+  });
+  seatMapShell.addEventListener('pointermove', event => {
+    if (!seatMapDrag || seatMapDrag.pointerId !== event.pointerId) return;
+    seatMapCamera.pitch = Math.max(24, Math.min(66, seatMapDrag.pitch + (event.clientY - seatMapDrag.y) * 0.28));
+    seatMapCamera.yaw = seatMapDrag.yaw + (event.clientX - seatMapDrag.x) * 0.34;
+    applySeatMapCamera();
+  });
+  const endSeatMapDrag = event => {
+    if (!seatMapDrag || seatMapDrag.pointerId !== event.pointerId) return;
+    seatMapDrag = null;
+    if (seatMapShell.hasPointerCapture(event.pointerId)) seatMapShell.releasePointerCapture(event.pointerId);
+  };
+  seatMapShell.addEventListener('pointerup', endSeatMapDrag);
+  seatMapShell.addEventListener('pointercancel', endSeatMapDrag);
+  seatMapShell.addEventListener('wheel', event => {
+    if (!seatMap3dEnabled) return;
+    event.preventDefault();
+    seatMapCamera.zoom = Math.max(0.7, Math.min(1.3, seatMapCamera.zoom - event.deltaY * 0.0007));
+    applySeatMapCamera();
+  }, { passive: false });
+  applySeatMapCamera();
+  setSeatMapView(true);
   const renderFlightOptions = booking => {
     const options = bookableFlights.map(flight => `<option value="${escapeHtml(flight.id)}">${escapeHtml(flight.number)}</option>`);
     const currentFlight = booking && state.flights.find(flight => flight.id === booking.flight);
@@ -1490,7 +1578,8 @@ function renderBookings() {
       </div>`).join('');
   };
   seatMapGrid.onclick = event => {
-    const seatButton = event.target.closest('button[data-seat-id]');
+    const seatButton = event.target.closest('button[data-seat-id]') ||
+      (seatMap3dEnabled ? getSeatButtonAtPoint(event.clientX, event.clientY) : null);
     if (!seatButton || seatButton.disabled) return;
     bookingSeatInput.value = seatButton.dataset.seatId;
     bookingSeatDisplay.value = getSeatDisplayLabel(seatButton.dataset.seatId);
